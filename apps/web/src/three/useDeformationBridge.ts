@@ -1,0 +1,93 @@
+import { useEffect, useState } from 'react';
+import { fileUrl } from '../api/client';
+import type { ReconstructionResult } from '../types/contracts';
+import { createLocalBridge, pendingBridge, type DeformationBridge } from './DeformationBridge';
+import { createDemoRegions, DEMO_MM_TO_WORLD } from './demoHead';
+import { bindRegionMasks, MASK_NAMES } from './deform';
+import { meshIdentity } from './fingerprint';
+import type { BaselineMesh } from './HeadViewer';
+import { readNpz } from './npz';
+
+const LOADING = pendingBridge('Model yükleniyor…');
+
+async function fetchOk(path: string) {
+  const res = await fetch(fileUrl(path));
+  if (!res.ok) throw new Error(`${path}: HTTP ${res.status}`);
+  return res;
+}
+
+/** nose_regions.json as written by the AI adapter (docs/ai-backend-handoff.md). */
+interface NoseRegionsJson {
+  coordinate_system: string;
+  vertex_order_hash: string;
+  topology_id: string;
+  pivot: number[];
+  centerline_x: number;
+  width_pairs?: Array<[number, number]> | null;
+}
+
+async function loadApiBridge(result: ReconstructionResult, baseline: BaselineMesh): Promise<DeformationBridge> {
+  const regionsPath = result.artifacts?.nose_regions;
+  const masksPath = result.artifacts?.masks;
+  if (!regionsPath || !masksPath) return pendingBridge('Sonuçta burun maskeleri yok (nose_regions / masks). Model değiştirilemez.');
+  if (!baseline.index) return pendingBridge('Model indeksli değil; maskeler bağlanamaz.');
+
+  const [regions, npz] = await Promise.all([
+    fetchOk(regionsPath).then((r) => r.json() as Promise<NoseRegionsJson>),
+    fetchOk(masksPath).then((r) => r.arrayBuffer()).then(readNpz),
+  ]);
+  if (regions.coordinate_system !== 'RH_Y_UP_Z_FORWARD') throw new Error('nose_regions: unexpected coordinate_system');
+  // The masks are only valid for the exact buffers they were bound to (same check as Python).
+  const [vh, th] = await meshIdentity(baseline.positions, baseline.index);
+  if (vh !== regions.vertex_order_hash || th !== regions.topology_id) {
+    throw new Error('GLB tepe sırası/topolojisi maskelerle eşleşmiyor (vertex_order_hash / topology_id)');
+  }
+  const weights = Object.fromEntries(
+    MASK_NAMES.map((k) => {
+      if (!npz[k]) throw new Error(`nose_regions.npz: ${k} eksik`);
+      return [k, npz[k]];
+    }),
+  );
+  const masks = bindRegionMasks(baseline.positions, {
+    weights,
+    pivot: regions.pivot,
+    centerlineX: regions.centerline_x,
+    widthPairs: regions.width_pairs ?? null,
+  });
+  return createLocalBridge(masks, result.model?.scale.mm_to_world ?? null, 'api');
+}
+
+/** Builds the bridge once the baseline mesh is loaded: demo masks in mock mode, artifacts in API mode. */
+export function useDeformationBridge(
+  result: ReconstructionResult | null,
+  baseline: BaselineMesh | null,
+  isDemo: boolean,
+): DeformationBridge {
+  const [bridge, setBridge] = useState<DeformationBridge>(LOADING);
+
+  useEffect(() => {
+    if (!baseline) {
+      setBridge(LOADING);
+      return;
+    }
+    if (isDemo) {
+      try {
+        setBridge(createLocalBridge(bindRegionMasks(baseline.positions, createDemoRegions(baseline.positions)), DEMO_MM_TO_WORLD, 'mock'));
+      } catch (e) {
+        setBridge(pendingBridge('Demo maskeleri bağlanamadı: ' + (e as Error).message));
+      }
+      return;
+    }
+    if (!result) return;
+    let alive = true;
+    setBridge(pendingBridge('Burun maskeleri yükleniyor…'));
+    loadApiBridge(result, baseline)
+      .then((b) => alive && setBridge(b))
+      .catch((e: Error) => alive && setBridge(pendingBridge('Maskeler bağlanamadı: ' + e.message)));
+    return () => {
+      alive = false;
+    };
+  }, [result, baseline, isDemo]);
+
+  return bridge;
+}

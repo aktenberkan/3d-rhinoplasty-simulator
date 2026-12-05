@@ -1,0 +1,225 @@
+import { CircleCheck, Code, Download, FileArchive, FileOutput, Image as ImageIcon, LoaderCircle, X, type LucideIcon } from 'lucide-react';
+import { useEffect, useState, type ReactNode } from 'react';
+import { API_MODE, fileUrl } from '../../api/client';
+import { useSimulation } from '../../state/simulationStore';
+import { BONUS_KEYS, CORE_KEYS } from '../../studio/tools';
+import type { ModelArtifact } from '../../types/contracts';
+import type { DeformationBridge } from '../../three/DeformationBridge';
+import { downloadBytes, exportModifiedGlb } from '../../three/exportGlb';
+import { sha256Hex, type ModelSource } from '../../three/modelSource';
+import { name as APP_NAME, version as APP_VERSION } from '../../../package.json';
+
+/** Strictly shared/contracts/changes.schema.json: six core tools, model scale and axes. */
+function buildModifications(model: ModelArtifact | undefined, params: Record<string, number>, createdAt: string) {
+  const scale = model?.scale ?? { unit: 'mm_estimated' as const, mm_to_world: null, source: 'pending_calibration' as const };
+  return {
+    schema_version: '1.0',
+    subject_id: model?.subject_id ?? 'K1-mock',
+    model_id: model?.model_id ?? 'K1-mock-demo',
+    coordinate_system: 'RH_Y_UP_Z_FORWARD',
+    scale: {
+      unit: scale.unit,
+      mm_to_world: scale.mm_to_world,
+      source: scale.source,
+      ...(scale.notes ? { notes: scale.notes } : {}),
+    },
+    modifications: Object.fromEntries(CORE_KEYS.map((k) => [k, params[k]])),
+    // Optional in the schema: when and with which frontend build the file was written.
+    created_at: createdAt,
+    app_version: `${APP_NAME}@${APP_VERSION}`,
+  };
+}
+
+function downloadJson(obj: unknown, name: string) {
+  const url = URL.createObjectURL(new Blob([JSON.stringify(obj, null, 2)], { type: 'application/json' }));
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = name;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+function Row({ title, chip, desc, children }: { title: string; chip: string; desc: ReactNode; children: ReactNode }) {
+  return (
+    <div className="export-row">
+      <div>
+        <strong>
+          {title} <span className="fmt-chip">{chip}</span>
+        </strong>
+        <span>{desc}</span>
+      </div>
+      <div className="export-btns">{children}</div>
+    </div>
+  );
+}
+
+function Status({ state, idle }: { state: GlbState; idle: string }) {
+  if (state.error) return <span className="why">{state.error}</span>;
+  if (state.note) return <span className="ok-note">{state.note}</span>;
+  return <>{idle}</>;
+}
+
+function FileLink({ href, label, icon: Icon = Download, why }: { href?: string; label: string; icon?: LucideIcon; why: string }) {
+  if (!href) {
+    return (
+      <button className="dl-btn" disabled title={why}>
+        <Icon aria-hidden /> {label}
+      </button>
+    );
+  }
+  return (
+    <a className="dl-btn" href={fileUrl(href)} download>
+      <Icon aria-hidden /> {label}
+    </a>
+  );
+}
+
+type GlbState = { busy: boolean; note?: string; error?: string };
+
+export function ExportModal({
+  open,
+  onClose,
+  bridge,
+  source,
+  afterPositions,
+  deformError,
+}: {
+  open: boolean;
+  onClose(): void;
+  bridge: DeformationBridge;
+  source: ModelSource | null;
+  afterPositions: Float32Array | null;
+  deformError: string | null;
+}) {
+  const { result, params } = useSimulation();
+  const [orig, setOrig] = useState<GlbState>({ busy: false });
+  const [mod, setMod] = useState<GlbState>({ busy: false });
+  const demo = source?.kind === 'demo';
+  const prefix = demo ? 'demo_model_' : '';
+
+  // The bytes are the ones the viewer loaded; re-hash before download to prove they are unchanged.
+  const downloadOriginal = async () => {
+    if (!source) return;
+    setOrig({ busy: true });
+    const sha = await sha256Hex(source.bytes);
+    if (sha !== source.sha256) {
+      setOrig({ busy: false, error: 'Orijinal GLB baytları değişmiş görünüyor; indirme durduruldu.' });
+      return;
+    }
+    downloadBytes(source.bytes, source.fileName);
+    setOrig({ busy: false, note: 'SHA-256 ' + sha.slice(0, 16) + '… (yüklenen dosyayla aynı)' });
+  };
+
+  const downloadModified = async () => {
+    if (!source) return;
+    setMod({ busy: true });
+    try {
+      const positions = afterPositions ?? (source.geometry.attributes.position.array as Float32Array);
+      const out = await exportModifiedGlb(source, positions);
+      downloadBytes(out.bytes, prefix + 'modified.glb');
+      setMod({ busy: false, note: 'Yeniden açılıp doğrulandı • SHA-256 ' + out.sha256.slice(0, 16) + '…' });
+    } catch (e) {
+      setMod({ busy: false, error: (e as Error).message });
+    }
+  };
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, onClose]);
+
+  if (!open) return null;
+  const model = result?.model;
+  const artifacts = result?.artifacts ?? {};
+  const modifications = buildModifications(model, params, new Date().toISOString());
+  const code = modifications.subject_id;
+  const noRealModel = API_MODE === 'mock' ? 'Demo modelde doku GLB içine gömülü; ayrı PNG yok.' : 'Sonuçta bu dosya yok.';
+  const modBlock = !source
+    ? 'Model yüklenmedi.'
+    : !bridge.available
+      ? 'Burun maskeleri bağlanmadı: ' + bridge.reason
+      : deformError
+        ? 'Deformasyon hatası: ' + deformError
+        : null;
+
+  return (
+    <div className="modal-backdrop open" onClick={(e) => e.target === e.currentTarget && onClose()}>
+      <div className="export-modal" role="dialog" aria-modal="true" aria-labelledby="export-title">
+        <div className="modal-head">
+          <h3 id="export-title">
+            <FileOutput style={{ color: 'var(--primary)', marginRight: 7 }} aria-hidden />
+            Model ve Değişiklikleri Dışa Aktar
+          </h3>
+          <button className="modal-close" onClick={onClose} aria-label="Kapat">
+            <X aria-hidden />
+          </button>
+        </div>
+
+        <div className="export-required">
+          <CircleCheck aria-hidden />
+          <span>
+            Zorunlu teslim: <strong>GLB veya OBJ + doku</strong>. Tüm dosyalar aynı mesh topolojisini ve RH_Y_UP_Z_FORWARD eksenini kullanır.
+          </span>
+        </div>
+
+        <div className="export-options">
+          <div className="export-group-label">3D Modeller</div>
+          <Row
+            title={demo ? 'Orijinal Model (Demo model)' : 'Orijinal 3D Kafa Modeli'}
+            chip={source?.fileName ?? 'original.glb'}
+            desc={<Status state={orig} idle={demo ? 'Sentetik test modeli, gerçek kişi değil. Doku gömülü.' : 'Düzenlenmemiş, doku gömülü GLB; baytlar değiştirilmeden indirilir'} />}
+          >
+            <button className="dl-btn" onClick={downloadOriginal} disabled={!source || orig.busy}>
+              <Download aria-hidden /> GLB
+            </button>
+            <FileLink label="OBJ" why="OBJ dönüşümü sonraki adımda eklenecek." />
+          </Row>
+          <Row
+            title={demo ? 'Düzenlenmiş Model (Demo model)' : 'Düzenlenmiş 3D Kafa Modeli'}
+            chip={prefix + 'modified.glb'}
+            desc={modBlock ? <span className="why">{modBlock}</span> : <Status state={mod} idle="Güncel 6 araç değeri uygulanmış, doku gömülü GLB" />}
+          >
+            <button className="dl-btn" onClick={downloadModified} disabled={!!modBlock || mod.busy} title={modBlock ?? undefined}>
+              {mod.busy ? <LoaderCircle className="spin" aria-hidden /> : <Download aria-hidden />} GLB
+            </button>
+            <FileLink label="OBJ" why="OBJ dönüşümü sonraki adımda eklenecek." />
+          </Row>
+          <Row title="Fotoğraf Dokusu" chip="albedo.png" desc="OBJ ile birlikte kullanılan UV ten dokusu">
+            <FileLink href={artifacts.texture} label="PNG İndir" icon={ImageIcon} why={noRealModel} />
+          </Row>
+
+          <div className="export-group-label">Değişiklik Kaydı</div>
+          <Row title="Değişiklik Parametreleri" chip="modifications.json" desc="Ortak sözleşme (changes.schema.json): 6 temel araç, ölçek ve eksen">
+            <button className="dl-btn" onClick={() => downloadJson(buildModifications(model, params, new Date().toISOString()), 'modifications.json')}>
+              <Code aria-hidden /> JSON İndir
+            </button>
+          </Row>
+          <Row title="Ek Araç Değerleri" chip="bonus_tools.json" desc="6 ek araç; ortak sözleşmeye eklenene kadar ayrı dosyada">
+            <button
+              className="dl-btn"
+              onClick={() =>
+                downloadJson(
+                  {
+                    subject_id: code,
+                    model_id: modifications.model_id,
+                    bonus_tools: Object.fromEntries(BONUS_KEYS.map((k) => [k, params[k]])),
+                  },
+                  'bonus_tools.json',
+                )
+              }
+            >
+              <Code aria-hidden /> JSON İndir
+            </button>
+          </Row>
+        </div>
+
+        <pre className="json-preview">{JSON.stringify(modifications, null, 2)}</pre>
+        <button className="dl-all-btn" disabled title="Paket indirme, düzenlenmiş model hazır olunca eklenecek.">
+          <FileArchive aria-hidden /> Tüm Paketi İndir (.zip)
+        </button>
+      </div>
+    </div>
+  );
+}

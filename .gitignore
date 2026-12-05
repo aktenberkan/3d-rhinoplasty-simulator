@@ -74,3 +74,6 @@ Thumbs.db
 *.mkv
 /models/**
 !/models/README.md
+
+# TypeScript incremental build info
+*.tsbuildinfo

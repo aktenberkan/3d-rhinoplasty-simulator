@@ -1,0 +1,63 @@
+// One place that turns (result, params) into what both the studio and the compare page show:
+// the loaded model, its deformation bridge and the current "after" positions. Mounted once in the
+// app shell, so switching pages does not reload or re-hash the model.
+import { useMemo } from 'react';
+import { useSimulation } from '../state/simulationStore';
+import { CORE_KEYS, type CoreKey } from '../studio/tools';
+import type { DeformationBridge } from './DeformationBridge';
+import { DeformError } from './deform';
+import type { BaselineMesh } from './HeadViewer';
+import { useModelSource, type ModelSource, type ModelState } from './modelSource';
+import { useDeformationBridge } from './useDeformationBridge';
+
+export interface EditedModel {
+  model: ModelState;
+  source: ModelSource | null;
+  isDemo: boolean;
+  bridge: DeformationBridge;
+  /** Deformed positions; null = same as baseline (no change, or deformation blocked). */
+  afterPositions: Float32Array | null;
+  /** Python-compatible error (scale_unavailable, symmetry_unavailable, …) for the current values. */
+  deformError: string | null;
+}
+
+export function useEditedModel(): EditedModel {
+  const { result, params } = useSimulation();
+  const model = useModelSource(result);
+  const source = model.status === 'ready' ? model.source : null;
+  const isDemo = source?.kind === 'demo';
+
+  // Baseline straight from the parsed (never mutated) geometry, in GLB vertex order.
+  const baseline = useMemo<BaselineMesh | null>(
+    () =>
+      source
+        ? {
+            positions: Float32Array.from(source.geometry.attributes.position.array as ArrayLike<number>),
+            index: source.geometry.index?.array ?? null,
+          }
+        : null,
+    [source],
+  );
+  const bridge = useDeformationBridge(result, baseline, isDemo);
+
+  // Only the six contract tools deform the mesh; bonus tools are UI-only for now.
+  const coreKey = CORE_KEYS.map((k) => params[k]).join('|');
+  const coreParams = useMemo(
+    () => Object.fromEntries(CORE_KEYS.map((k) => [k, params[k]])) as Record<CoreKey, number>,
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [coreKey],
+  );
+
+  // Recomputed from the baseline + full parameter set on every change (never cumulative).
+  const { afterPositions, deformError } = useMemo(() => {
+    if (!baseline) return { afterPositions: null, deformError: null };
+    try {
+      return { afterPositions: bridge.deform(baseline.positions, coreParams), deformError: null };
+    } catch (e) {
+      const msg = e instanceof DeformError ? `${e.code}: ${e.message}` : String(e);
+      return { afterPositions: null, deformError: msg };
+    }
+  }, [bridge, baseline, coreParams]);
+
+  return { model, source, isDemo, bridge, afterPositions, deformError };
+}
