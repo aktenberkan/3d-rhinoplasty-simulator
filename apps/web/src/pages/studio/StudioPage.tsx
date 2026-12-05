@@ -1,5 +1,6 @@
 import { ArrowRight, Circle, Columns2, Crosshair, FileOutput, FlaskConical, Grid3x3, Minus, Move, Palette, Plus, RefreshCw, Ruler, Search, Square, Video, WandSparkles } from 'lucide-react';
-import { useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
+import { CORE_KEYS, type CoreKey, type ToolKey } from '../../studio/tools';
 import { Topbar } from '../../components/Topbar';
 import { useSimulation } from '../../state/simulationStore';
 import { CAMERA_PRESETS, PRESET_BY_KEY, type CameraKey } from '../../three/cameraPresets';
@@ -18,9 +19,15 @@ export function StudioPage({ edit }: { edit: EditedModel }) {
   const [zoom, setZoom] = useState<Request<number>>({ value: 1, nonce: 0 });
   const [toast, setToast] = useState<string | null>(null);
   const [exportOpen, setExportOpen] = useState(false);
+  const [activeTool, setActiveTool] = useState<ToolKey | null>(null);
   const toastTimer = useRef<ReturnType<typeof setTimeout>>();
 
   const { model, source, isDemo, localLabel, bridge, afterPositions, deformError, deformReport } = edit;
+  // Region of the focused core tool, tinted on the model (bonus tools have no mesh region).
+  const highlight = useMemo(
+    () => (activeTool && (CORE_KEYS as readonly ToolKey[]).includes(activeTool) ? bridge.regionWeights(activeTool as CoreKey) : null),
+    [activeTool, bridge],
+  );
 
   const goCamera = (key: CameraKey, announce: boolean) => {
     setCamera((c) => ({ value: key, nonce: c.nonce + 1 }));
@@ -91,6 +98,7 @@ export function StudioPage({ edit }: { edit: EditedModel }) {
                 shading={shading}
                 camera={camera}
                 zoom={zoom}
+                highlight={highlight}
               />
               )}
             </ViewerErrorBoundary>
@@ -191,7 +199,7 @@ export function StudioPage({ edit }: { edit: EditedModel }) {
           </div>
         </div>
 
-        <ToolPanel bridge={bridge} deformError={deformError} deformReport={deformReport} onActivate={(cam) => goCamera(cam, true)} onCompare={() => setStep('compare')} />
+        <ToolPanel bridge={bridge} deformError={deformError} deformReport={deformReport} onActivate={(cam) => goCamera(cam, true)} onSelect={setActiveTool} onCompare={() => setStep('compare')} />
       </section>
 
       <ExportModal
