@@ -19,7 +19,12 @@ import type { DeformationBridge } from '../../three/DeformationBridge';
 import { AttenuationNote, DeformErrorNote } from '../../components/DeformNotes';
 import type { WidthSafetyReport } from '../../three/deform';
 
-function ToolSlider({ tool, onActivate, blocked }: { tool: ToolDef; onActivate(cam: CameraKey): void; blocked: string | null }) {
+function ToolSlider({ tool, onActivate, onSelect, blocked }: {
+  tool: ToolDef;
+  onActivate(cam: CameraKey): void;
+  onSelect?(key: ToolKey | null): void;
+  blocked: string | null;
+}) {
   const { params, setParam, commitSnapshot } = useSimulation();
   const v = params[tool.key];
   const near = isNearLimit(tool, v);
@@ -54,6 +59,9 @@ function ToolSlider({ tool, onActivate, blocked }: { tool: ToolDef; onActivate(c
         disabled={!!blocked}
         title={blocked ?? undefined}
         onPointerDown={begin}
+        onFocus={() => onSelect?.(tool.key)}
+        // Window switches also blur; keep the highlight then, clear it only when focus moves on in the page.
+        onBlur={() => document.hasFocus() && onSelect?.(null)}
         onKeyDown={(e) => {
           if (!e.repeat && (e.key.startsWith('Arrow') || ['Home', 'End', 'PageUp', 'PageDown'].includes(e.key))) begin();
         }}
@@ -124,12 +132,15 @@ export function ToolPanel({
   deformError,
   safetyReport,
   onActivate,
+  onSelect,
   onCompare,
 }: {
   bridge: DeformationBridge;
   deformError: string | null;
   safetyReport: WidthSafetyReport | null;
   onActivate(cam: CameraKey): void;
+  /** The focused tool (its region is tinted on the model); null when none. */
+  onSelect?(key: ToolKey | null): void;
   onCompare(): void;
 }) {
   const { params, undo, reset, canUndo } = useSimulation();
@@ -193,6 +204,7 @@ export function ToolPanel({
               key={k}
               tool={TOOL_BY_KEY[k]}
               onActivate={onActivate}
+              onSelect={onSelect}
               blocked={(CORE_KEYS as readonly ToolKey[]).includes(k) ? bridge.toolBlock(k as CoreKey) : null}
             />
           ))}

@@ -7,13 +7,16 @@ import { CORE_KEYS, type CoreKey } from '../studio/tools';
 import type { DeformationBridge } from './DeformationBridge';
 import { DeformError, type WidthSafetyReport } from './deform';
 import type { BaselineMesh } from './HeadViewer';
-import { useModelSource, type ModelSource, type ModelState } from './modelSource';
+import { LOCAL_MODEL_LABEL, useModelSource, type ModelSource, type ModelState } from './modelSource';
 import { useDeformationBridge } from './useDeformationBridge';
 
 export interface EditedModel {
   model: ModelState;
   source: ModelSource | null;
+  /** Not a reconstruction of the user (demo head or template): always labelled as such. */
   isDemo: boolean;
+  /** Badge text for that case ("Demo model • sentetik" / "Şablon model • kişiye özgü değil"). */
+  localLabel: string | null;
   bridge: DeformationBridge;
   /** Deformed positions; null = same as baseline (no change, or deformation blocked). */
   afterPositions: Float32Array | null;
@@ -26,7 +29,8 @@ export function useEditedModel(): EditedModel {
   const { result, params } = useSimulation();
   const model = useModelSource(result);
   const source = model.status === 'ready' ? model.source : null;
-  const isDemo = source?.kind === 'demo';
+  const isDemo = source?.kind === 'demo' || source?.kind === 'template';
+  const localLabel = source ? LOCAL_MODEL_LABEL[source.kind] : null;
 
   // Baseline straight from the parsed (never mutated) geometry, in GLB vertex order.
   const baseline = useMemo<BaselineMesh | null>(
@@ -39,7 +43,7 @@ export function useEditedModel(): EditedModel {
         : null,
     [source],
   );
-  const bridge = useDeformationBridge(result, baseline, isDemo);
+  const bridge = useDeformationBridge(result, baseline, source);
 
   // Only the six contract tools deform the mesh; bonus tools are UI-only for now.
   const coreKey = CORE_KEYS.map((k) => params[k]).join('|');
@@ -61,5 +65,5 @@ export function useEditedModel(): EditedModel {
     }
   }, [bridge, baseline, coreParams]);
 
-  return { model, source, isDemo, bridge, afterPositions, deformError, safetyReport };
+  return { model, source, isDemo, localLabel, bridge, afterPositions, deformError, safetyReport };
 }

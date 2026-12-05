@@ -84,7 +84,7 @@ function HookHost() {
         nose_regions: `${location.origin}/qa-data/hook${which}/regions.json`, masks: `${location.origin}/qa-data/hook${which}/masks.npz`,
       } } };
   }, [which]);
-  const bridge = useDeformationBridge(spec?.result ?? null, spec?.baseline ?? null, false);
+  const bridge = useDeformationBridge(spec?.result ?? null, spec?.baseline ?? null, null);
   useEffect(() => { setHook = select; hookCurrent = { which, bridge, spec }; });
   return <div data-testid="hook-state">{which ?? 'none'}:{bridge.available ? 'ready' : 'pending'}</div>;
 }

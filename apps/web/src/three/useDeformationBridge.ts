@@ -6,6 +6,8 @@ import { createDemoRegions, DEMO_MM_TO_WORLD } from './demoHead';
 import { bindRegionMasks, MASK_NAMES } from './deform';
 import { meshIdentity } from './fingerprint';
 import type { BaselineMesh } from './HeadViewer';
+import { templateRegionInput } from './headTemplate';
+import type { ModelSource } from './modelSource';
 import { readNpz } from './npz';
 
 const LOADING = pendingBridge('Model yükleniyor…');
@@ -57,21 +59,37 @@ async function loadApiBridge(result: ReconstructionResult, baseline: BaselineMes
   return createLocalBridge(masks, result.model?.scale.mm_to_world ?? null, 'api');
 }
 
-/** Builds the bridge once the baseline mesh is loaded: demo masks in mock mode, artifacts in API mode. */
+/**
+ * Builds the bridge once the baseline mesh is loaded: the template sidecar or demo masks in mock
+ * mode, artifacts in API mode.
+ */
 export function useDeformationBridge(
   result: ReconstructionResult | null,
   baseline: BaselineMesh | null,
-  isDemo: boolean,
+  source: ModelSource | null,
 ): DeformationBridge {
-  const [state, setState] = useState<{ baseline: BaselineMesh | null; result: ReconstructionResult | null; isDemo: boolean; bridge: DeformationBridge }>({ baseline: null, result: null, isDemo: false, bridge: LOADING });
+  const kind = source?.kind ?? null;
+  const template = source?.template ?? null;
+  const [state, setState] = useState<{ baseline: BaselineMesh | null; result: ReconstructionResult | null; source: ModelSource | null; bridge: DeformationBridge }>({ baseline: null, result: null, source: null, bridge: LOADING });
 
   useEffect(() => {
-    const setBridge = (bridge: DeformationBridge) => setState({ baseline, result, isDemo, bridge });
+    const setBridge = (bridge: DeformationBridge) => setState({ baseline, result, source, bridge });
     if (!baseline) {
       setBridge(LOADING);
       return;
     }
-    if (isDemo) {
+    if (kind === 'template' && template) {
+      try {
+        if (!baseline.index) throw new Error('template is not indexed');
+        const masks = bindRegionMasks(baseline.positions, templateRegionInput(template, baseline.positions), baseline.index);
+        // The sidecar's scale is valid for this template only, never for a reconstruction.
+        setBridge(createLocalBridge(masks, template.mm_to_world, 'template'));
+      } catch (e) {
+        setBridge(pendingBridge('Şablon maskeleri bağlanamadı: ' + (e as Error).message));
+      }
+      return;
+    }
+    if (kind === 'demo') {
       if (!baseline.index) { setBridge(pendingBridge('İndeksli baseline gerekli.')); return; }
       try {
         setBridge(createLocalBridge(bindRegionMasks(baseline.positions, createDemoRegions(baseline.positions), baseline.index!), DEMO_MM_TO_WORLD, 'mock'));
@@ -89,8 +107,8 @@ export function useDeformationBridge(
     return () => {
       alive = false;
     };
-  }, [result, baseline, isDemo]);
+  }, [result, baseline, source, kind, template]);
 
   // Effects run after render: never expose masks from a previous model for even one frame.
-  return state.baseline === baseline && state.result === result && state.isDemo === isDemo ? state.bridge : LOADING;
+  return state.baseline === baseline && state.result === result && state.source === source ? state.bridge : LOADING;
 }

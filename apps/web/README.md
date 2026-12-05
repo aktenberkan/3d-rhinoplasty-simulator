@@ -82,6 +82,45 @@ npm run parity
 
 `check.ts` compares the TypeScript positions (≤ 1e-6) and reports with Python. It also checks mesh hashes, triangle quality, exact identity at zero, error codes and tampered-mask rejection. It fails if the fixture stops exercising either attenuation path. Rerun it whenever `deform.py` changes.
 
+## Head template (mock mode)
+
+Mock mode loads a generic head TEMPLATE instead of the synthetic demo head when both files exist:
+
+- `public/models/head_template.glb`: one indexed primitive, metres, RH_Y_UP_Z_FORWARD; meshopt compression is supported (decoder ships with three).
+- `public/models/head_template.meta.json`: read by `src/three/headTemplate.ts`, with these fields:
+  - `units`, `mm_to_world`, `axis`, `vertex_count`;
+  - `quad_edges` (flat vertex-index pairs);
+  - `symmetry_map` (mirror vertex per vertex);
+  - `landmarks` (20 named points, index + position);
+  - `regions`: the five `deform.ts` masks (`dorsal_hump`, `tip`, `alar_left`, `alar_right`, `bridge`), sparse `{index, weight}`.
+
+Missing files keep the demo head. The badge reads "Şablon model • kişiye özgü değil".
+
+The sidecar's `mm_to_world` applies to the template only. `modifications.json` then carries it with `source: "other"` and a note. API mode is unchanged: it never falls back to a local model, and a null scale keeps the mm tools locked.
+
+The asset is built from ICT-FaceKit's `generic_neutral_mesh.obj` (MIT) with numpy only:
+
+```bash
+.venv/bin/python -I apps/web/scripts/head-template/build_head_template.py /path/to/generic_neutral_mesh.obj
+```
+
+Result: 17,203 vertices, 98.9 % quads, 1.03 MB GLB (uncompressed). Source, hash, license and deviations (no Blender, vertex colours instead of a UV texture) are in `assets/head-template/`. The landmarks and nose masks are a first, temporary frontend version; anatomy and masks are Person 3's area, so review them there. The tip mask covers the lobule and the columella as one unit, and fades to zero at the subnasale pivot.
+
+Viewer:
+
+- The wireframe draws the template's own quad edges as fat lines (`LineSegments2`). Other models get quads rebuilt from triangle pairs.
+- Texture mode uses a `MeshPhysicalMaterial` skin with local studio light (no network HDRI).
+- The focused tool's region is tinted teal.
+- Framing uses the head box (1.5 head widths below the crown), so the neck cut does not dominate.
+
+`npm run check:head` runs these checks on the demo head, and on the template once installed (uncompressed GLB):
+
+- zero sliders give bit-identical vertices;
+- left and right displacement mirror each other (< 1e-6 m);
+- vertices outside the masks do not move;
+- dorsal hump −1.8 mm moves the rhinion 1.8 ± 0.1 mm;
+- tip rotation +6° changes the nasolabial angle 6 ± 0.5°. The angle uses stomion in place of labrale superius, which is not in the landmark set.
+
 ## Limitations
 
 - Private real FaceVerse baseline/rotation/export QA is available locally; live reconstruction through the AI backend remains unverified.
