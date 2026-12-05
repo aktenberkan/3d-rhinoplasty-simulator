@@ -1,5 +1,5 @@
-import { Camera, FlaskConical, GitCompareArrows, Info, Lock, RefreshCw, RotateCcw, TriangleAlert, Unplug } from 'lucide-react';
-import { useState } from 'react';
+import { Camera, FlaskConical, GitCompareArrows, Info, Lock, RefreshCw, RotateCcw, TriangleAlert, Undo2, Unplug } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
 import { useSimulation } from '../../state/simulationStore';
 import {
   BONUS_KEYS,
@@ -8,6 +8,7 @@ import {
   TOOLS,
   formatValue,
   isNearLimit,
+  parseToolValue,
   safeRange,
   type ToolDef,
   type CoreKey,
@@ -39,6 +40,25 @@ function ToolSlider({ tool, onActivate, onSelect, blocked }: {
   const safe = safeRange(tool);
   const pct = (x: number) => ((x - tool.min) / (tool.max - tool.min)) * 100;
   const cls = ['slider-item', v !== 0 && 'modified', near && 'near-limit', blocked && 'blocked'].filter(Boolean).join(' ');
+  const [editing, setEditing] = useState(false);
+  const cancelled = useRef(false);
+
+  // Typed value: one undo step, same clamping and step as the slider. Esc leaves it unchanged.
+  const commitTyped = (text: string) => {
+    setEditing(false);
+    if (cancelled.current) {
+      cancelled.current = false;
+      return;
+    }
+    const next = parseToolValue(tool, text);
+    if (next === null || next === v) return;
+    commitSnapshot();
+    setParam(tool.key, next);
+  };
+  const resetOne = () => {
+    commitSnapshot();
+    setParam(tool.key, 0);
+  };
 
   // One undo snapshot per gesture, and jump to the tool's reference view.
   const begin = () => {
@@ -53,7 +73,40 @@ function ToolSlider({ tool, onActivate, onSelect, blocked }: {
         <span className="slider-ref-cam" title={`Referans görünüm: ${tool.refLabel}`}>
           <Camera aria-hidden /> {tool.refLabel}
         </span>
-        <span className="slider-val-badge">{formatValue(tool, v)}</span>
+        {editing ? (
+          <input
+            className="slider-val-input"
+            autoFocus
+            inputMode="decimal"
+            defaultValue={String(v).replace('.', ',')}
+            aria-label={`${tool.label} değeri (${formatValue(tool, tool.min)} … ${formatValue(tool, tool.max)})`}
+            onFocus={(e) => e.currentTarget.select()}
+            onBlur={(e) => commitTyped(e.currentTarget.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') e.currentTarget.blur();
+              if (e.key === 'Escape') {
+                cancelled.current = true;
+                e.currentTarget.blur();
+              }
+            }}
+          />
+        ) : (
+          <button
+            type="button"
+            className="slider-val-badge"
+            disabled={!!blocked}
+            title="Değeri yazmak için tıklayın"
+            aria-label={`${tool.label}: ${formatValue(tool, v)}. Değeri yazmak için tıklayın`}
+            onClick={() => setEditing(true)}
+          >
+            {formatValue(tool, v)}
+          </button>
+        )}
+        {v !== 0 && !blocked && (
+          <button type="button" className="slider-reset" title="Bu aracı sıfırla" aria-label={`${tool.label} aracını sıfırla`} onClick={resetOne}>
+            <Undo2 aria-hidden />
+          </button>
+        )}
       </div>
       <div className="slider-row">
         <span className="slider-limit">{formatValue(tool, tool.min)}</span>
@@ -161,6 +214,21 @@ export function ToolPanel({
   const [tab, setTab] = useState<'core' | 'bonus'>('core');
   const keys: readonly ToolKey[] = tab === 'core' ? CORE_KEYS : BONUS_KEYS;
   const modified = TOOLS.filter((t) => params[t.key] !== 0).length;
+  const modifiedIn = (list: readonly ToolKey[]) => list.filter((k) => params[k] !== 0).length;
+
+  // Ctrl/⌘+Z undoes the last change, unless the user is typing in a text field.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key.toLowerCase() !== 'z' || !(e.metaKey || e.ctrlKey) || e.shiftKey || e.altKey) return;
+      const t = e.target as HTMLElement | null;
+      const typing = t?.isContentEditable || t?.tagName === 'TEXTAREA' || (t?.tagName === 'INPUT' && (t as HTMLInputElement).type !== 'range');
+      if (typing || !canUndo) return;
+      e.preventDefault();
+      undo();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [undo, canUndo]);
   const nearCount = TOOLS.filter((t) => isNearLimit(t, params[t.key])).length;
 
   return (
@@ -184,9 +252,11 @@ export function ToolPanel({
       <div className="tool-tabs">
         <button className={'tab-btn' + (tab === 'core' ? ' active' : '')} onClick={() => setTab('core')}>
           6 Temel Araç
+          {modifiedIn(CORE_KEYS) > 0 && <span className="tab-count">{modifiedIn(CORE_KEYS)}</span>}
         </button>
         <button className={'tab-btn' + (tab === 'bonus' ? ' active' : '')} onClick={() => setTab('bonus')}>
           6 Ek Araç (Bonus)
+          {modifiedIn(BONUS_KEYS) > 0 && <span className="tab-count">{modifiedIn(BONUS_KEYS)}</span>}
         </button>
       </div>
 
@@ -230,7 +300,7 @@ export function ToolPanel({
       <div className="editor-footer">
         <ChangeCaption modelKind={modelKind} />
         <div className="undo-reset-row">
-          <button className="action-sec-btn" onClick={undo} disabled={!canUndo}>
+          <button className="action-sec-btn" onClick={undo} disabled={!canUndo} title="Son değişikliği geri al (Ctrl/⌘ + Z)">
             <RotateCcw aria-hidden /> Geri Al (Undo)
           </button>
           <button className="action-sec-btn" onClick={reset} disabled={modified === 0}>
