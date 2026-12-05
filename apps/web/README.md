@@ -98,7 +98,13 @@ Missing files keep the demo head. The badge reads "Şablon model • kişiye öz
 
 The sidecar's `mm_to_world` applies to the template only. `modifications.json` then carries it with `source: "other"` and a note. API mode is unchanged: it never falls back to a local model, and a null scale keeps the mm tools locked.
 
-The asset itself is produced outside the frontend (Blender pipeline, agreed with Person 3; source and license recorded in `assets/head-template/`). Not in the repo yet.
+The asset is built from ICT-FaceKit's `generic_neutral_mesh.obj` (MIT) with numpy only:
+
+```bash
+.venv/bin/python -I apps/web/scripts/head-template/build_head_template.py /path/to/generic_neutral_mesh.obj
+```
+
+Result: 17,203 vertices, 98.9 % quads, 1.03 MB GLB (uncompressed). Source, hash, license and deviations (no Blender, vertex colours instead of a UV texture) are in `assets/head-template/`. The landmarks and nose masks are a first, temporary frontend version; anatomy and masks are Person 3's area, so review them there. The tip mask covers the lobule and the columella as one unit, and fades to zero at the subnasale pivot.
 
 Viewer:
 

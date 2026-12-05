@@ -1,7 +1,8 @@
 // Generic head TEMPLATE (not a person): public/models/head_template.glb + head_template.meta.json.
-// Used in mock mode instead of the synthetic demo head once the asset exists. The asset itself is
-// produced by the team's Blender pipeline (scripts/build_head_template.py, owned with Person 3);
-// the frontend only reads it. If the files are missing, mock mode keeps using the demo head.
+// Used in mock mode instead of the synthetic demo head once the asset exists. The asset is built
+// from ICT-FaceKit (MIT) by scripts/head-template/build_head_template.py (see
+// assets/head-template/SOURCE.md); its landmarks and masks are a temporary version to review with
+// Person 3. If the files are missing, mock mode keeps using the demo head.
 //
 // The meta sidecar carries what the editor needs for this ONE mesh:
 //   units / mm_to_world / axis   scale for THIS template only (never applied to a FaceVerse model)
