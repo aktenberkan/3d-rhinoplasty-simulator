@@ -179,7 +179,6 @@
 :root[data-theme='dark'] .att-row.ok { border-color: var(--success-border); }
 :root[data-theme='dark'] .ring-tag.err,
 :root[data-theme='dark'] .att-row.err { border-color: var(--danger-border); }
-:root[data-theme='dark'] .guide-optional-bar { background: #171B33; border-color: #2E3566; color: #A5B4FC; }
 :root[data-theme='dark'] .att-row { background: var(--surface-2); border-color: var(--border); }
 :root[data-theme='dark'] .att-row.ok { background: #0F2420; }
 :root[data-theme='dark'] .att-thumb,

@@ -23,7 +23,7 @@ function Shell() {
         {/* Studio and compare render their own top bar with page actions. */}
         {step === 'upload' && <Topbar title={TITLES[step]} />}
         {/* Upload stays mounted so its files and job survive navigating to later steps. */}
-        <div hidden={step !== 'upload'}>
+        <div className="upload-page" hidden={step !== 'upload'}>
           <UploadPage />
         </div>
         {step === 'studio' && <StudioPage edit={edit} />}

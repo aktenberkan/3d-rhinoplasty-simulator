@@ -1,4 +1,4 @@
-import { ArrowLeftRight, ArrowRight, Box, Circle, CircleAlert, CircleCheck, CircleX, Expand, FlaskConical, FolderOpen, Image as ImageIcon, LoaderCircle, SkipForward, Star, TriangleAlert, UserCheck, Video, WandSparkles, X, type LucideIcon } from 'lucide-react';
+import { ArrowLeftRight, ArrowRight, Box, Circle, CircleAlert, CircleCheck, CircleX, Expand, FlaskConical, FolderOpen, Image as ImageIcon, Info, LoaderCircle, SkipForward, TriangleAlert, UserCheck, Video, WandSparkles, X, type LucideIcon } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, type DragEvent } from 'react';
 import { API_MODE } from '../../api/client';
 import { useSimulation } from '../../state/simulationStore';
@@ -27,6 +27,9 @@ const STAGES: Array<{ state: JobState; label: string; pct: number }> = [
   { state: 'reconstructing', label: '3. Kişiye özgü 3D kafa geometrisi', pct: 55 },
   { state: 'texturing', label: '4. Fotoğraflardan doku giydirme', pct: 85 },
 ];
+
+const ANGLE_HINT =
+  'Önizlemelerin doğru açıda olduğunu kontrol edin. Uygulama yalnızca dosyayı denetler; açıyı model oluşturulurken yapay zekâ doğrular.';
 
 const DEMO: Record<'front' | 'right_45' | 'left_45', [string, string]> = {
   front: ['ÖN 0°', 'demo_on_0.png'],
@@ -81,16 +84,34 @@ function AttachmentRow({
         },
       }
     : {};
+  const actions = (
+    <div className="att-actions">
+      <span className="att-badge">{!item ? badge : status === 'ok' ? okBadge : 'Hatalı'}</span>
+      <button className="att-del" title="Kaldır" aria-label={`${title}: kaldır`} onClick={onRemove}>
+        <X aria-hidden />
+      </button>
+    </div>
+  );
   return (
     <div className={'att-row' + (status ? ' ' + status : '') + (controls ? ' slot' : '') + (over ? ' drop-over' : '')} {...dropProps}>
-      <div className="att-thumb">
+      <div className="att-thumb" title={item?.name}>
         {item?.previewUrl ? <img src={item.previewUrl} alt={`${title} önizleme`} style={{ display: 'block' }} /> : <Icon aria-hidden />}
       </div>
       <div className="att-meta">
-        <div className="att-title">{title}</div>
-        <div className="att-sub" title={item?.error ?? item?.name}>
-          {!item ? emptyText : status === 'ok' ? `${item.name} • Dosya uygun` : item.error}
-        </div>
+        {controls ? (
+          <div className="att-line">
+            <div className="att-title">{title}</div>
+            {actions}
+          </div>
+        ) : (
+          <div className="att-title">{title}</div>
+        )}
+        {/* Angle rows: an empty row needs no "not uploaded" line, the badge already says it is waiting. */}
+        {(!controls || item) && (
+          <div className="att-sub" title={item?.error ?? item?.name}>
+            {!item ? emptyText : status === 'ok' ? `${item.name} • Dosya uygun` : item.error}
+          </div>
+        )}
         {controls && (
           <div className="att-tools">
             <button type="button" className="att-pick" disabled={controls.disabled} onClick={controls.onPick}>
@@ -116,12 +137,7 @@ function AttachmentRow({
           </div>
         )}
       </div>
-      <div className="att-actions">
-        <span className="att-badge">{!item ? badge : status === 'ok' ? okBadge : 'Hatalı'}</span>
-        <button className="att-del" title="Kaldır" onClick={onRemove}>
-          <X aria-hidden />
-        </button>
-      </div>
+      {!controls && actions}
     </div>
   );
 }
@@ -376,8 +392,9 @@ export function UploadPage() {
           />
 
           <div
-            className={'unified-dropzone' + (dragOver ? ' dragover' : '') + (allOk ? ' all-complete' : '')}
-            onClick={() => openPicker()}
+            className={'unified-dropzone' + (dragOver ? ' dragover' : '') + (allOk ? ' all-complete' : '') + (phase.kind !== 'idle' ? ' has-pipeline' : '')}
+            // While a model is being built or shown, the area shows its progress; files can still be dropped.
+            onClick={() => phase.kind === 'idle' && openPicker()}
             onDragOver={(e) => {
               e.preventDefault();
               setDragOver(true);
@@ -392,25 +409,90 @@ export function UploadPage() {
               <span>{pillText}</span>
             </div>
 
-            <h2>Fotoğrafları veya Videoyu Buraya Sürükleyin</h2>
-            <p>
-              Yüklediğiniz her açı (<strong>Ön 0°</strong>, <strong>Sağ +45°</strong>, <strong>Sol -45°</strong>) yukarıdaki 3D
-              tarama halkasının ilgili bölgesini ve sağdaki listeyi otomatik doldurur. Dosya adında <em>on / sag / sol / profil</em>{' '}
-              geçerse doğru açıya yerleşir; geçmiyorsa fotoğrafı sağdaki listede ilgili açının satırına bırakın.
-            </p>
+            {phase.kind !== 'idle' ? (
+              <div className="pipeline-box visible">
+                <div className="pipeline-head">
+                  <span style={phase.kind === 'failed' ? { color: 'var(--danger)' } : undefined}>
+                    {phase.kind === 'ready'
+                      ? isMockResult
+                        ? '3D Model Hazır ✓ (Mock)'
+                        : '3D Model Hazır ✓'
+                      : phase.kind === 'failed'
+                        ? 'Model oluşturulamadı'
+                        : 'Model üretiliyor...'}
+                  </span>
+                  <strong>{pct}%</strong>
+                </div>
+                <div className="progress-bar">
+                  <div className="progress-fill" style={{ width: pct + '%' }} />
+                </div>
+                <div className="stage-list">
+                  {STAGES.map((s, i) => {
+                    const st = stageState(s, i);
+                    const icon =
+                      st === 'done' ? (
+                        <CircleCheck aria-hidden />
+                      ) : st === 'active' ? (
+                        <LoaderCircle className="spin" aria-hidden />
+                      ) : st === 'err' ? (
+                        <CircleX aria-hidden />
+                      ) : (
+                        <Circle aria-hidden />
+                      );
+                    return (
+                      <div key={s.state} className={'stage-row ' + st}>
+                        {icon} {s.label}
+                      </div>
+                    );
+                  })}
+                </div>
 
-            <div className="drop-cta-row">
-              <button
-                type="button"
-                className="select-files-btn"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  openPicker();
-                }}
-              >
-                <FolderOpen aria-hidden /> Dosya Seç (Çoklu Seçim)
-              </button>
-            </div>
+                {phase.kind === 'failed' && (
+                  <div className="validation-banner error" style={{ marginTop: 12 }}>
+                    <TriangleAlert aria-hidden />
+                    <span>
+                      {phase.error.message} <small>({phase.error.code})</small>
+                    </span>
+                  </div>
+                )}
+
+                {isMockResult && (
+                  <div className="validation-banner info" style={{ marginTop: 12 }}>
+                    <FlaskConical aria-hidden />
+                    <span>Mock sonuç: gerçek bir 3D rekonstrüksiyon değildir.</span>
+                  </div>
+                )}
+
+                {ready && (
+                  <button className="next-screen-btn visible" onClick={() => setStep('studio')}>
+                    <span>3D Burun Stüdyosuna Geç</span>
+                    <ArrowRight aria-hidden />
+                  </button>
+                )}
+              </div>
+            ) : (
+              <>
+                <h2>Fotoğrafları veya Videoyu Buraya Sürükleyin</h2>
+                <p>
+                  Yüklediğiniz her açı (<strong>Ön 0°</strong>, <strong>Sağ +45°</strong>, <strong>Sol -45°</strong>) yukarıdaki 3D
+                  tarama halkasının ilgili bölgesini ve sağdaki listeyi otomatik doldurur. Dosya adında <em>on / sag / sol / profil</em>{' '}
+                  geçerse doğru açıya yerleşir; geçmiyorsa fotoğrafı sağdaki listede ilgili açının satırına bırakın.
+                </p>
+
+                <div className="drop-cta-row">
+                  <button
+                    type="button"
+                    className="select-files-btn"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      openPicker();
+                    }}
+                  >
+                    <FolderOpen aria-hidden /> Dosya Seç (Çoklu Seçim)
+                  </button>
+                </div>
+              </>
+            )}
 
             {banner && (
               <div className={`validation-banner ${banner.type}`}>
@@ -420,15 +502,6 @@ export function UploadPage() {
             )}
           </div>
 
-          <div className="guide-optional-bar">
-            <span>
-              <Star aria-hidden /> <strong>İsteğe Bağlı Ekler:</strong> Sağ/Sol Profil (±90°) fotoğrafları gönderilir;
-              rekonstrüksiyonda kullanılıp kullanılmadığı sunucu sonucuna bağlıdır.
-            </span>
-            <span>
-              <strong>5–10 sn Dönüş Videosu (MP4, isteğe bağlı)</strong>
-            </span>
-          </div>
         </div>
 
         <aside className="summary-card">
@@ -437,11 +510,12 @@ export function UploadPage() {
             <span className={'counter-badge' + (allOk ? ' ready' : '')}>{okCount} / 3 Zorunlu</span>
           </div>
 
-          <div className="attachment-group-label">Zorunlu Açılar</div>
-          <p className="attachment-hint">
-            Önizlemelerin doğru açıda olduğunu kontrol edin. Uygulama yalnızca dosyayı denetler; açıyı model oluşturulurken
-            yapay zekâ doğrular.
-          </p>
+          <div className="attachment-group-label">
+            Zorunlu Açılar
+            <span className="att-hint-icon" tabIndex={0} role="img" aria-label={ANGLE_HINT} title={ANGLE_HINT}>
+              <Info aria-hidden />
+            </span>
+          </div>
           <div className="attachment-list">
             {REQUIRED.map((k) => (
               <AttachmentRow
@@ -508,68 +582,6 @@ export function UploadPage() {
             <span>{phase.kind === 'failed' ? 'Tekrar Dene' : busy ? 'Model Oluşturuluyor…' : '3D Kafa Modelini Oluştur'}</span>
           </button>
 
-          {phase.kind !== 'idle' && (
-            <div className="pipeline-box visible">
-              <div className="pipeline-head">
-                <span style={phase.kind === 'failed' ? { color: 'var(--danger)' } : undefined}>
-                  {phase.kind === 'ready'
-                    ? isMockResult
-                      ? '3D Model Hazır ✓ (Mock)'
-                      : '3D Model Hazır ✓'
-                    : phase.kind === 'failed'
-                      ? 'Model oluşturulamadı'
-                      : 'Model üretiliyor...'}
-                </span>
-                <strong>{pct}%</strong>
-              </div>
-              <div className="progress-bar">
-                <div className="progress-fill" style={{ width: pct + '%' }} />
-              </div>
-              <div className="stage-list">
-                {STAGES.map((s, i) => {
-                  const st = stageState(s, i);
-                  const icon =
-                    st === 'done' ? (
-                      <CircleCheck aria-hidden />
-                    ) : st === 'active' ? (
-                      <LoaderCircle className="spin" aria-hidden />
-                    ) : st === 'err' ? (
-                      <CircleX aria-hidden />
-                    ) : (
-                      <Circle aria-hidden />
-                    );
-                  return (
-                    <div key={s.state} className={'stage-row ' + st}>
-                      {icon} {s.label}
-                    </div>
-                  );
-                })}
-              </div>
-
-              {phase.kind === 'failed' && (
-                <div className="validation-banner error" style={{ marginTop: 12 }}>
-                  <TriangleAlert aria-hidden />
-                  <span>
-                    {phase.error.message} <small>({phase.error.code})</small>
-                  </span>
-                </div>
-              )}
-
-              {isMockResult && (
-                <div className="validation-banner info" style={{ marginTop: 12 }}>
-                  <FlaskConical aria-hidden />
-                  <span>Mock sonuç: gerçek bir 3D rekonstrüksiyon değildir.</span>
-                </div>
-              )}
-
-              {ready && (
-                <button className="next-screen-btn visible" onClick={() => setStep('studio')}>
-                  <span>3D Burun Stüdyosuna Geç</span>
-                  <ArrowRight aria-hidden />
-                </button>
-              )}
-            </div>
-          )}
         </aside>
       </div>
     </>
