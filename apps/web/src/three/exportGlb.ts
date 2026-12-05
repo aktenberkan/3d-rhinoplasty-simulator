@@ -1,87 +1,126 @@
-// Modified-model export in the browser, following geometry/export.py (export_modified_glb):
-//  1. reject the export if any triangle flips or collapses (same dot-product rule as Python),
-//  2. write current positions + recomputed normals, keep index order, UVs, material and texture,
-//  3. reopen the produced bytes and check index, positions and UVs survived unchanged.
-import { BufferAttribute, Mesh, type BufferGeometry } from 'three';
+// Independent export gate remains in place after deformation safety, as in geometry/export.py.
+import { BufferAttribute, Matrix4, Mesh, type BufferGeometry, type Material, type Texture } from 'three';
 import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { validateMesh } from './deform';
+import { assertSelfContainedGlb } from './glbContainer';
 import { computeSeamlessNormals, seamGroups } from './meshTools';
 import { sha256Hex, type ModelSource } from './modelSource';
 
 export class ExportError extends Error {}
 
-/** Count of triangles whose orientation flips or collapses (dot(n_before, n_after) <= 0). */
+/** Nonfinite normals/dots are unsafe too; NaN must not bypass dot <= 0. */
 export function countFlippedFaces(before: ArrayLike<number>, after: ArrayLike<number>, index: ArrayLike<number>): number {
+  validateMesh(before, index);
+  validateMesh(after, index);
+  if (before.length !== after.length) throw new ExportError('Vertex sayısı değişti.');
   let bad = 0;
-  const n = (p: ArrayLike<number>, a: number, b: number, c: number) => {
+  const normal = (p: ArrayLike<number>, a: number, b: number, c: number) => {
     const ux = p[b * 3] - p[a * 3], uy = p[b * 3 + 1] - p[a * 3 + 1], uz = p[b * 3 + 2] - p[a * 3 + 2];
     const vx = p[c * 3] - p[a * 3], vy = p[c * 3 + 1] - p[a * 3 + 1], vz = p[c * 3 + 2] - p[a * 3 + 2];
     return [uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx];
   };
   for (let f = 0; f < index.length; f += 3) {
     const a = index[f], b = index[f + 1], c = index[f + 2];
-    const p = n(before, a, b, c);
-    const q = n(after, a, b, c);
-    if (p[0] * q[0] + p[1] * q[1] + p[2] * q[2] <= 0) bad++;
+    const p = normal(before, a, b, c), q = normal(after, a, b, c);
+    const dot = p[0] * q[0] + p[1] * q[1] + p[2] * q[2];
+    if (!Number.isFinite(dot) || dot <= 0) bad++;
   }
   return bad;
 }
-
-function sameArray(a: ArrayLike<number>, b: ArrayLike<number>) {
-  if (a.length !== b.length) return false;
-  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
-  return true;
+const sameArray = (a: ArrayLike<number>, b: ArrayLike<number>) => a.length === b.length && Array.from(a).every((v, i) => v === b[i]);
+function singleMaterial(material: Material | Material[]): Material {
+  if (Array.isArray(material)) {
+    if (material.length !== 1) throw new ExportError('Tek material/primitive gerekli.');
+    return material[0];
+  }
+  return material;
+}
+function checkNormals(g: BufferGeometry) {
+  const normals = g.attributes.normal;
+  if (!normals || normals.count !== g.attributes.position.count) throw new ExportError('Geçerli vertex normalleri gerekli.');
+  for (let i = 0; i < normals.count; i++) {
+    const x = normals.getX(i), y = normals.getY(i), z = normals.getZ(i);
+    if (![x, y, z].every(Number.isFinite) || x * x + y * y + z * z === 0) throw new ExportError('Sıfır veya geçersiz normal.');
+  }
 }
 
-async function reopenAndCheck(bytes: ArrayBuffer, expected: BufferGeometry) {
+async function materialSignature(material: Material): Promise<string> {
+  const value = material as unknown as Record<string, unknown>;
+  const fields: Record<string, unknown> = {};
+  for (const key of ['type', 'metalness', 'roughness', 'opacity', 'transparent', 'alphaTest', 'side']) fields[key] = value[key];
+  for (const key of ['color', 'emissive']) {
+    const color = value[key] as { toArray?(): number[] } | undefined;
+    if (color?.toArray) fields[key] = color.toArray();
+  }
+  for (const key of ['map', 'emissiveMap', 'normalMap', 'roughnessMap', 'metalnessMap', 'aoMap']) {
+    const texture = value[key] as Texture | null | undefined;
+    if (!texture) { fields[key] = null; continue; }
+    const image = texture.image as CanvasImageSource & { width: number; height: number };
+    if (!image || !image.width || !image.height) throw new ExportError('Texture pikselleri doğrulanamıyor.');
+    const canvas = document.createElement('canvas');
+    canvas.width = image.width; canvas.height = image.height;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    if (!ctx) throw new ExportError('Texture doğrulaması için canvas gerekli.');
+    if (texture.flipY) { ctx.translate(0, canvas.height); ctx.scale(1, -1); }
+    ctx.drawImage(image, 0, 0);
+    const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+    fields[key] = { width: canvas.width, height: canvas.height,
+      sha256: await sha256Hex(pixels.slice().buffer), colorSpace: texture.colorSpace };
+  }
+  return JSON.stringify(fields);
+}
+
+async function reopenAndCheck(bytes: ArrayBuffer, expected: BufferGeometry, baseline: BufferGeometry, material: Material) {
+  assertSelfContainedGlb(bytes);
   const gltf = await new GLTFLoader().parseAsync(bytes.slice(0), '');
-  let mesh: Mesh | null = null;
-  gltf.scene.traverse((o) => {
-    if (!mesh && (o as Mesh).isMesh) mesh = o as Mesh;
-  });
-  if (!mesh) throw new ExportError('Dışa aktarılan GLB yeniden açılamadı (mesh yok).');
-  const g = (mesh as Mesh).geometry;
+  const meshes: Mesh[] = [];
+  gltf.scene.updateMatrixWorld(true);
+  gltf.scene.traverse((o) => { if ((o as Mesh).isMesh) meshes.push(o as Mesh); });
   try {
+    if (meshes.length !== 1) throw new ExportError('Dışa aktarılan GLB tek mesh içermeli.');
+    const mesh = meshes[0], g = mesh.geometry;
+    if (!mesh.matrixWorld.equals(new Matrix4())) throw new ExportError('Dışa aktarma baseline dönüşümünü değiştirdi.');
     if (!g.index || !sameArray(g.index.array, expected.index!.array)) throw new ExportError('Dışa aktarma üçgen sırasını değiştirdi.');
-    if (!sameArray(g.attributes.position.array, expected.attributes.position.array)) {
-      throw new ExportError('Dışa aktarma vertex konumlarını değiştirdi.');
-    }
+    if (!sameArray(g.attributes.position.array, expected.attributes.position.array)) throw new ExportError('Dışa aktarma vertex konumlarını değiştirdi.');
     const uv = expected.attributes.uv;
     if (uv && (!g.attributes.uv || !sameArray(g.attributes.uv.array, uv.array))) throw new ExportError('Dışa aktarma UV sırasını değiştirdi.');
+    if (countFlippedFaces(baseline.attributes.position.array, g.attributes.position.array, g.index.array)) throw new ExportError('GLB yeniden açılınca yüz yönü bozuldu.');
+    checkNormals(g);
+    if (await materialSignature(singleMaterial(mesh.material)) !== await materialSignature(material)) throw new ExportError('Dışa aktarma texture veya material özelliklerini değiştirdi.');
   } finally {
-    g.dispose();
+    for (const mesh of meshes) {
+      mesh.geometry.dispose();
+      for (const m of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) {
+        for (const v of Object.values(m)) if (v && (v as Texture).isTexture) (v as Texture).dispose();
+        m.dispose();
+      }
+    }
   }
 }
 
-/** Modified GLB from the immutable baseline + current deformed positions. */
+/** Immutable baseline + current safe positions; no global self-intersection guarantee. */
 export async function exportModifiedGlb(source: ModelSource, positions: Float32Array): Promise<{ bytes: ArrayBuffer; sha256: string }> {
   const base = source.geometry;
-  const index = base.index!.array;
-  const flipped = countFlippedFaces(base.attributes.position.array, positions, index);
-  if (flipped > 0) {
-    throw new ExportError(`${flipped} üçgen ters dönüyor veya çöküyor; bu değerlerle dışa aktarılamaz. Değeri güvenli aralığa çekin.`);
-  }
+  if (!base.index || !(positions instanceof Float32Array)) throw new ExportError('İndeksli mesh ve Float32 konumları gerekli.');
+  if (base.attributes.position.itemSize !== 3 || positions.length !== base.attributes.position.array.length) throw new ExportError('Vertex sayısı veya biçimi değişti.');
+  const index = base.index.array;
+  if (countFlippedFaces(base.attributes.position.array, positions, index)) throw new ExportError('Üçgen ters dönüyor veya çöküyor; dışa aktarılamaz.');
   const geometry = base.clone();
   try {
-    geometry.setAttribute('position', new BufferAttribute(Float32Array.from(positions), 3));
-    const baseNormals = base.attributes.normal?.array ?? null;
-    computeSeamlessNormals(geometry, seamGroups(base.attributes.position.array, baseNormals));
-    // Exporter needs the mesh only: identity transform, same material (texture is embedded).
-    const mesh = new Mesh(geometry, source.material);
-    mesh.name = 'modified_head';
-    const bytes = (await new GLTFExporter().parseAsync(mesh, { binary: true })) as ArrayBuffer;
-    await reopenAndCheck(bytes, geometry);
+    geometry.setAttribute('position', new BufferAttribute(positions.slice(), 3));
+    computeSeamlessNormals(geometry, seamGroups(base.attributes.position.array, base.attributes.normal?.array ?? null));
+    checkNormals(geometry);
+    const material = singleMaterial(source.material);
+    const mesh = new Mesh(geometry, material); mesh.name = 'modified_head';
+    const bytes = await new GLTFExporter().parseAsync(mesh, { binary: true }) as ArrayBuffer;
+    await reopenAndCheck(bytes, geometry, base, material);
     return { bytes, sha256: await sha256Hex(bytes) };
-  } finally {
-    geometry.dispose();
-  }
+  } finally { geometry.dispose(); }
 }
 
 export function downloadBytes(bytes: ArrayBuffer, name: string, type = 'model/gltf-binary') {
   const url = URL.createObjectURL(new Blob([bytes], { type }));
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = name;
-  a.click();
+  const a = document.createElement('a'); a.href = url; a.download = name; a.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }

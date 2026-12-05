@@ -7,6 +7,8 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { API_MODE, fileUrl } from '../api/client';
 import type { ReconstructionResult } from '../types/contracts';
 import { createDemoGlb } from './demoGlb';
+import { assertSelfContainedGlb } from './glbContainer';
+import { validateMesh } from './deform';
 
 export interface ModelSource {
   kind: 'demo' | 'api';
@@ -29,7 +31,8 @@ export async function sha256Hex(bytes: ArrayBuffer): Promise<string> {
 }
 
 /** Contract (docs/ai-backend-handoff.md): one indexed editable primitive, identity node transform. */
-async function parseGlb(bytes: ArrayBuffer, kind: ModelSource['kind'], fileName: string): Promise<ModelSource> {
+export async function parseGlb(bytes: ArrayBuffer, kind: ModelSource['kind'], fileName: string): Promise<ModelSource> {
+  assertSelfContainedGlb(bytes);
   const [sha256, gltf] = await Promise.all([sha256Hex(bytes), new GLTFLoader().parseAsync(bytes.slice(0), '')]);
   const meshes: Mesh[] = [];
   gltf.scene.updateMatrixWorld(true);
@@ -44,6 +47,7 @@ async function parseGlb(bytes: ArrayBuffer, kind: ModelSource['kind'], fileName:
     throw new Error('GLB düğüm dönüşümü kimlik (identity) değil; maskeler bu konumlarla eşleşmez.');
   }
   if (!mesh.geometry.index) throw new Error('GLB indeksli değil.');
+  validateMesh(mesh.geometry.attributes.position.array, mesh.geometry.index.array);
   return { kind, bytes, sha256, fileName, geometry: mesh.geometry, material: mesh.material };
 }
 

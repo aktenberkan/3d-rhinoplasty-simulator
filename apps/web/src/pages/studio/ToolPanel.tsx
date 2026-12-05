@@ -16,6 +16,7 @@ import {
 import type { CameraKey } from '../../three/cameraPresets';
 import { PRESET_BY_KEY } from '../../three/cameraPresets';
 import type { DeformationBridge } from '../../three/DeformationBridge';
+import type { WidthSafetyReport } from '../../three/deform';
 
 function ToolSlider({ tool, onActivate, blocked }: { tool: ToolDef; onActivate(cam: CameraKey): void; blocked: string | null }) {
   const { params, setParam, commitSnapshot } = useSimulation();
@@ -53,7 +54,7 @@ function ToolSlider({ tool, onActivate, blocked }: { tool: ToolDef; onActivate(c
         title={blocked ?? undefined}
         onPointerDown={begin}
         onKeyDown={(e) => {
-          if (!e.repeat && e.key.startsWith('Arrow')) begin();
+          if (!e.repeat && (e.key.startsWith('Arrow') || ['Home', 'End', 'PageUp', 'PageDown'].includes(e.key))) begin();
         }}
         onChange={(e) => setParam(tool.key, Number(e.target.value))}
       />
@@ -105,9 +106,9 @@ function ChangeCaption() {
       <Info aria-hidden />
       <span>
         <strong>
-          {tool.short} {formatValue(tool, v)}:
+          Talep: {tool.short} {formatValue(tool, v)}:
         </strong>{' '}
-        {v < 0 ? tool.down : tool.up}.{' '}
+        Geometrik sonuç görünümde kontrol edilmelidir; bu değer gerçekleşmiş ölçüm değildir.{' '}
         <span style={{ color: 'var(--muted)' }}>
           Kontrol: {PRESET_BY_KEY[tool.refCam].short}
           {changed.length > 1 && ` • +${changed.length - 1} değişiklik daha`}.
@@ -120,11 +121,13 @@ function ChangeCaption() {
 export function ToolPanel({
   bridge,
   deformError,
+  safetyReport,
   onActivate,
   onCompare,
 }: {
   bridge: DeformationBridge;
   deformError: string | null;
+  safetyReport: WidthSafetyReport | null;
   onActivate(cam: CameraKey): void;
   onCompare(): void;
 }) {
@@ -155,7 +158,7 @@ export function ToolPanel({
           className="anatomy-badge"
           title="Genişlik araçları sağ/sol eş vertex çiftlerine aynı anda uygulanır (FaceVerse symm eşlemesi)"
         >
-          <Scale aria-hidden /> Simetri kilidi açık
+          <Scale aria-hidden /> Eş vertex doğrulaması
         </span>
         <span className="anatomy-badge info" title="Her değişiklik orijinal modelden yeniden hesaplanır; değerler üst üste binmez">
           <Layers aria-hidden /> Tabandan hesap
@@ -177,6 +180,12 @@ export function ToolPanel({
         <div className="bridge-note error">
           <TriangleAlert aria-hidden />
           <span>Deformasyon uygulanamadı, orijinal gösteriliyor ({deformError}).</span>
+        </div>
+      )}
+      {safetyReport?.attenuated && (
+        <div className="bridge-note" role="status" data-testid="attenuation-report">
+          <TriangleAlert aria-hidden />
+          <span>Talep edilen genişlik güvenlik için azaltıldı. Çift alanı en düşük katsayı: {safetyReport.pair_min_fraction.toPrecision(6)}; ortak üçgen katsayısı: {safetyReport.triangle_fraction.toPrecision(6)}. Bunlar gerçekleşmiş mm ölçüsü değildir.</span>
         </div>
       )}
       {tab === 'bonus' && (

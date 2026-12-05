@@ -225,6 +225,7 @@ export function ComparePage({ edit }: { edit: EditedModel }) {
         source={source}
         afterPositions={afterPositions}
         deformError={deformError}
+        safetyReport={edit.safetyReport}
       />
     </>
   );

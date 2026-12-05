@@ -5,7 +5,7 @@ import { useMemo } from 'react';
 import { useSimulation } from '../state/simulationStore';
 import { CORE_KEYS, type CoreKey } from '../studio/tools';
 import type { DeformationBridge } from './DeformationBridge';
-import { DeformError } from './deform';
+import { DeformError, type WidthSafetyReport } from './deform';
 import type { BaselineMesh } from './HeadViewer';
 import { useModelSource, type ModelSource, type ModelState } from './modelSource';
 import { useDeformationBridge } from './useDeformationBridge';
@@ -19,6 +19,7 @@ export interface EditedModel {
   afterPositions: Float32Array | null;
   /** Python-compatible error (scale_unavailable, symmetry_unavailable, …) for the current values. */
   deformError: string | null;
+  safetyReport: WidthSafetyReport | null;
 }
 
 export function useEditedModel(): EditedModel {
@@ -49,15 +50,16 @@ export function useEditedModel(): EditedModel {
   );
 
   // Recomputed from the baseline + full parameter set on every change (never cumulative).
-  const { afterPositions, deformError } = useMemo(() => {
-    if (!baseline) return { afterPositions: null, deformError: null };
+  const { afterPositions, deformError, safetyReport } = useMemo(() => {
+    if (!baseline) return { afterPositions: null, deformError: null, safetyReport: null };
     try {
-      return { afterPositions: bridge.deform(baseline.positions, coreParams), deformError: null };
+      const deformed = bridge.deformWithReport(baseline.positions, coreParams);
+      return { afterPositions: deformed?.positions ?? null, deformError: null, safetyReport: deformed?.report ?? null };
     } catch (e) {
       const msg = e instanceof DeformError ? `${e.code}: ${e.message}` : String(e);
-      return { afterPositions: null, deformError: msg };
+      return { afterPositions: null, deformError: msg, safetyReport: null };
     }
   }, [bridge, baseline, coreParams]);
 
-  return { model, source, isDemo, bridge, afterPositions, deformError };
+  return { model, source, isDemo, bridge, afterPositions, deformError, safetyReport };
 }

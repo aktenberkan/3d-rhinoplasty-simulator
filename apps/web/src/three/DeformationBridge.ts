@@ -7,7 +7,7 @@
 // never invents anatomy for a real model.
 
 import type { CoreKey, ToolParams } from '../studio/tools';
-import { applyNoseModifications, type RegionMasks } from './deform';
+import { applyNoseModifications, applyNoseModificationsWithReport, type RegionMasks, type WidthSafetyReport } from './deform';
 
 export interface DeformationBridge {
   /** Masks are bound: slider values change the "after" mesh. */
@@ -23,10 +23,11 @@ export interface DeformationBridge {
    * cumulative). Null = show the baseline unchanged. Throws DeformError on invalid input.
    */
   deform(baseline: Float32Array, params: Pick<ToolParams, CoreKey>): Float32Array | null;
+  deformWithReport(baseline: Float32Array, params: Pick<ToolParams, CoreKey>): { positions: Float32Array; report: WidthSafetyReport } | null;
 }
 
 export function pendingBridge(reason: string): DeformationBridge {
-  return { available: false, reason, source: null, toolBlock: () => null, deform: () => null };
+  return { available: false, reason, source: null, toolBlock: () => reason, deform: () => null, deformWithReport: () => null };
 }
 
 const WIDTH_KEYS: readonly CoreKey[] = ['tip_width_mm', 'alar_width_mm', 'bridge_width_mm'];
@@ -46,10 +47,11 @@ export function createLocalBridge(
     source,
     toolBlock(key) {
       // Handoff: "Disable nonzero mm edits when coefficient is null"; rotation is degree-only.
-      if (key.endsWith('_mm') && mmToWorld === null) return 'Ölçek kalibre edilmedi (mm_to_world yok): mm araçları kapalı.';
+      if (key.endsWith('_mm') && (mmToWorld === null || !Number.isFinite(mmToWorld) || mmToWorld <= 0)) return 'Ölçek kalibre edilmedi (mm_to_world yok): mm araçları kapalı.';
       if (WIDTH_KEYS.includes(key) && !masks.widthSymmetryVerified) return 'Sağ/sol eş vertex çiftleri (width_pairs) yok: genişlik araçları kapalı.';
       return null;
     },
     deform: (baseline, params) => applyNoseModifications(baseline, masks, params, mmToWorld),
+    deformWithReport: (baseline, params) => applyNoseModificationsWithReport(baseline, masks, params, mmToWorld),
   };
 }

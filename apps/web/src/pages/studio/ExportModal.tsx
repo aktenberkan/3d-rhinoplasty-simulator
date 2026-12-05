@@ -4,6 +4,7 @@ import { API_MODE, fileUrl } from '../../api/client';
 import { useSimulation } from '../../state/simulationStore';
 import { BONUS_KEYS, CORE_KEYS } from '../../studio/tools';
 import type { ModelArtifact } from '../../types/contracts';
+import type { WidthSafetyReport } from '../../three/deform';
 import type { DeformationBridge } from '../../three/DeformationBridge';
 import { downloadBytes, exportModifiedGlb } from '../../three/exportGlb';
 import { sha256Hex, type ModelSource } from '../../three/modelSource';
@@ -83,6 +84,7 @@ export function ExportModal({
   source,
   afterPositions,
   deformError,
+  safetyReport,
 }: {
   open: boolean;
   onClose(): void;
@@ -90,6 +92,7 @@ export function ExportModal({
   source: ModelSource | null;
   afterPositions: Float32Array | null;
   deformError: string | null;
+  safetyReport: WidthSafetyReport | null;
 }) {
   const { result, params } = useSimulation();
   const [orig, setOrig] = useState<GlbState>({ busy: false });
@@ -179,7 +182,7 @@ export function ExportModal({
           <Row
             title={demo ? 'Düzenlenmiş Model (Demo model)' : 'Düzenlenmiş 3D Kafa Modeli'}
             chip={prefix + 'modified.glb'}
-            desc={modBlock ? <span className="why">{modBlock}</span> : <Status state={mod} idle="Güncel 6 araç değeri uygulanmış, doku gömülü GLB" />}
+            desc={modBlock ? <span className="why">{modBlock}</span> : <Status state={mod} idle="Güvenlik motorunun kabul ettiği geometri; nominal talep ile gerçekleşmiş etki aynı olmayabilir" />}
           >
             <button className="dl-btn" onClick={downloadModified} disabled={!!modBlock || mod.busy} title={modBlock ?? undefined}>
               {mod.busy ? <LoaderCircle className="spin" aria-hidden /> : <Download aria-hidden />} GLB
@@ -191,11 +194,18 @@ export function ExportModal({
           </Row>
 
           <div className="export-group-label">Değişiklik Kaydı</div>
-          <Row title="Değişiklik Parametreleri" chip="modifications.json" desc="Ortak sözleşme (changes.schema.json): 6 temel araç, ölçek ve eksen">
-            <button className="dl-btn" onClick={() => downloadJson(buildModifications(model, params, new Date().toISOString()), 'modifications.json')}>
+          <Row title="Değişiklik Parametreleri" chip="modifications.json" desc="Talep kaydı (changes.schema.json): 6 nominal değer, ölçek ve eksen; gerçekleşmiş mm ölçümü değildir">
+            <button className="dl-btn" disabled={!!modBlock} title={modBlock ?? undefined} onClick={() => downloadJson(buildModifications(model, params, new Date().toISOString()), 'modifications.json')}>
               <Code aria-hidden /> JSON İndir
             </button>
           </Row>
+          {safetyReport && (
+            <Row title="Deformasyon Güvenlik Raporu" chip="deformation_safety.json" desc={safetyReport.attenuated ? 'Talep azaltıldı. Katsayılar gerçekleşmiş mm ölçüsü değildir.' : 'Motor tanılaması; gerçek ölçüm kaydı değildir.'}>
+              <button className="dl-btn" disabled={!!modBlock} onClick={() => downloadJson(safetyReport, 'deformation_safety.json')}>
+                <Code aria-hidden /> Tanılama JSON
+              </button>
+            </Row>
+          )}
           <Row title="Ek Araç Değerleri" chip="bonus_tools.json" desc="6 ek araç; ortak sözleşmeye eklenene kadar ayrı dosyada">
             <button
               className="dl-btn"

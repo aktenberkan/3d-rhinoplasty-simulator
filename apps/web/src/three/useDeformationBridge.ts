@@ -53,7 +53,7 @@ async function loadApiBridge(result: ReconstructionResult, baseline: BaselineMes
     pivot: regions.pivot,
     centerlineX: regions.centerline_x,
     widthPairs: regions.width_pairs ?? null,
-  });
+  }, baseline.index);
   return createLocalBridge(masks, result.model?.scale.mm_to_world ?? null, 'api');
 }
 
@@ -63,16 +63,18 @@ export function useDeformationBridge(
   baseline: BaselineMesh | null,
   isDemo: boolean,
 ): DeformationBridge {
-  const [bridge, setBridge] = useState<DeformationBridge>(LOADING);
+  const [state, setState] = useState<{ baseline: BaselineMesh | null; result: ReconstructionResult | null; isDemo: boolean; bridge: DeformationBridge }>({ baseline: null, result: null, isDemo: false, bridge: LOADING });
 
   useEffect(() => {
+    const setBridge = (bridge: DeformationBridge) => setState({ baseline, result, isDemo, bridge });
     if (!baseline) {
       setBridge(LOADING);
       return;
     }
     if (isDemo) {
+      if (!baseline.index) { setBridge(pendingBridge('İndeksli baseline gerekli.')); return; }
       try {
-        setBridge(createLocalBridge(bindRegionMasks(baseline.positions, createDemoRegions(baseline.positions)), DEMO_MM_TO_WORLD, 'mock'));
+        setBridge(createLocalBridge(bindRegionMasks(baseline.positions, createDemoRegions(baseline.positions), baseline.index!), DEMO_MM_TO_WORLD, 'mock'));
       } catch (e) {
         setBridge(pendingBridge('Demo maskeleri bağlanamadı: ' + (e as Error).message));
       }
@@ -89,5 +91,6 @@ export function useDeformationBridge(
     };
   }, [result, baseline, isDemo]);
 
-  return bridge;
+  // Effects run after render: never expose masks from a previous model for even one frame.
+  return state.baseline === baseline && state.result === result && state.isDemo === isDemo ? state.bridge : LOADING;
 }
