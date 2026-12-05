@@ -1,0 +1,16 @@
+# Person 3 AI pipeline (ai/), Python 3.9, Linux/WSL2 + NVIDIA GPU. Versions = the tested venv (2026-12-05).
+# Install ON TOP of requirements-api.txt and requirements-dev.txt (numpy/pillow pins are shared and identical).
+# torch/torchvision come from the CUDA 12.8 index (RTX 50xx / sm_120 needs >= 2.7); install them first:
+#   uv pip install --python <venv>/bin/python torch==2.7.1 torchvision==0.22.1 --index-url https://download.pytorch.org/whl/cu128
+# Then:
+#   uv pip install --python <venv>/bin/python -r requirements-api.txt -r requirements-dev.txt -r requirements-ai.txt
+# Sim3DR (upstream FaceVerse_v4/Sim3DR) is a Cython extension built locally with g++; see ai/README.md.
+torch==2.7.1
+torchvision==0.22.1
+cython==3.0.11
+mediapipe==0.10.20
+opencv-python==4.10.0.84
+numpy==1.26.4
+pillow==10.2.0
+trimesh==4.12.2
+scipy==1.13.1  # ai/nose_masks.py cKDTree (was only present transitively via mediapipe)

@@ -4,7 +4,8 @@ FaceVerse V4 ships a UV layout (``uv``, ``tri_uv``). For every texel of the head
 UV atlas we know its triangle + barycentric weights (``uv_texel_map``, computed
 once per topology and cached). Per photo, each texel's 3D point is projected with
 that photo's FaceVerse pose/camera; the sample is kept only if it passes a
-z-buffer test and faces the camera, and is weighted by cos(view angle)^2.
+z-buffer test, faces the camera and lands inside the photo's own MediaPipe face
+hull (``face_photo_mask``), and is weighted by cos(view angle)^2.
 Views are colour-balanced to the front view before blending. Texels no photo
 sees are filled from FaceVerse's model colour (gain-matched) and flagged in the
 returned ``generated_mask`` so they are never reported as photo texture.
@@ -82,8 +83,36 @@ def _interp(per_vertex: np.ndarray, tri: np.ndarray, t: np.ndarray, w: np.ndarra
     return (per_vertex[tri[t]] * w[:, :, None]).sum(1)
 
 
-def view_samples(fit: ViewFit, tri: np.ndarray, t: np.ndarray, w: np.ndarray, depth_tol: float = 0.01):
-    """Colour and weight per occupied texel for one photo."""
+def face_photo_mask(lms2d: np.ndarray, shape: tuple, feather_frac: float = 0.03) -> np.ndarray:
+    """Soft photo-space mask (H,W float32 in [0,1]) of the face actually seen in this photo.
+
+    The z-buffer only tests self-occlusion of the fitted mesh; hair, jewellery,
+    hands and background are not in the model, so any mesh point outside the real
+    face (behind the jaw, below the ears, past the silhouette) would sample them.
+    The mask is the convex hull of all 478 MediaPipe landmarks: in frontal photos
+    it equals the face oval; at +-45 deg it still contains the nose and far cheek,
+    which the projected FACE_OVAL contour cuts off. Weight ramps from 0 at the
+    hull edge to 1 at ``feather_frac`` x face size inside, so the edge is never
+    trusted but nothing inside is eroded more than that.
+    """
+    import cv2
+
+    h, w = shape[:2]
+    hull = cv2.convexHull(np.round(lms2d).astype(np.int32))
+    m = np.zeros((h, w), np.uint8)
+    cv2.fillConvexPoly(m, hull, 1)
+    size = np.sqrt(max(cv2.contourArea(hull), 1.0))
+    dt = cv2.distanceTransform(m, cv2.DIST_L2, 5)
+    return np.clip(dt / max(feather_frac * size, 1.0), 0, 1).astype(np.float32)
+
+
+def view_samples(fit: ViewFit, tri: np.ndarray, t: np.ndarray, w: np.ndarray, depth_tol: float = 0.01,
+                 photo_mask: np.ndarray | None = None):
+    """Colour, weight and rejected-sample flags per occupied texel for one photo.
+
+    ``rejected`` = texels that pass visibility/angle but fall outside the
+    photo-space face mask (would otherwise have sampled hair/jewellery/background).
+    """
     h, wd = fit.image_rgb.shape[:2]
     p = _interp(fit.vs_proj, tri, t, w)  # u px, v px, depth
     n = _interp(fit.normals_cam, tri, t, w)
@@ -98,7 +127,12 @@ def view_samples(fit: ViewFit, tri: np.ndarray, t: np.ndarray, w: np.ndarray, de
     nz = n[:, 2] if np.median(n[visible, 2]) < 0 else -n[:, 2]
     cos = np.clip(-nz, 0, 1)
     weight = np.where(visible & (cos > 0.25), cos ** 2, 0.0)
-    return bilinear(fit.image_rgb, p[:, :2]), weight
+    rejected = np.zeros(len(weight), bool)
+    if photo_mask is not None:
+        mw = photo_mask[px[:, 1], px[:, 0]]
+        rejected = (weight > 0) & (mw <= 0)
+        weight = weight * mw
+    return bilinear(fit.image_rgb, p[:, :2]), weight, rejected
 
 
 def photo_region(fvd: dict) -> np.ndarray:
@@ -116,8 +150,11 @@ def photo_region(fvd: dict) -> np.ndarray:
 
 def bake_texture(fits: list[ViewFit], tri: np.ndarray, tri_id: np.ndarray, bary: np.ndarray,
                  fallback_vertex_colors: np.ndarray, region: np.ndarray, pad_iters: int = 8,
-                 feather_px: float = 24.0):
-    """Return (texture uint8 HxWx3, generated_mask HxW bool, per-view texel counts).
+                 feather_px: float = 24.0, use_face_mask: bool = True):
+    """Return (texture uint8 HxWx3, generated_mask HxW bool, stats dict).
+
+    ``stats`` = {"per_view": texels with weight > 0, "rejected": texels dropped by
+    the photo-space face mask (inside ``region`` only), per view}.
 
     ``fits[0]`` must be the front view (colour reference). ``tri`` are the
     vertex-index triangles matching ``tri_id`` (same triangle order as tri_uv).
@@ -129,11 +166,16 @@ def bake_texture(fits: list[ViewFit], tri: np.ndarray, tri_id: np.ndarray, bary:
     occ = tri_id >= 0
     t = tri_id[occ]
     w = bary[occ]
-    samples = [view_samples(f, tri, t, w) for f in fits]
-
     res = tri_id.shape[0]
     reg = np.zeros((res, res), np.uint8)
     reg[occ] = (_interp(region.astype(np.float32)[:, None], tri, t, w)[:, 0] > 0.5).astype(np.uint8)
+    in_reg = reg[occ].astype(bool)
+    samples, rejected = [], {}
+    for f in fits:
+        pm = face_photo_mask(f.lms2d, f.image_rgb.shape) if use_face_mask else None
+        c, wt, rej = view_samples(f, tri, t, w, photo_mask=pm)
+        samples.append((c, wt))
+        rejected[f.name] = int((rej & in_reg).sum())
     ramp = np.clip(cv2.distanceTransform(reg, cv2.DIST_L2, 5) / feather_px, 0, 1)[occ]
 
     ref_c, ref_w = samples[0]
@@ -171,5 +213,5 @@ def bake_texture(fits: list[ViewFit], tri: np.ndarray, tri_id: np.ndarray, bary:
         tex[grown] = (blur / np.maximum(cnt, 1e-6))[grown].astype(np.uint8)
         filled |= grown
 
-    per_view = {f.name: int((wt > 0).sum()) for f, (_, wt) in zip(fits, balanced)}
-    return tex, gen, per_view
+    per_view = {f.name: int(((wt > 0) & in_reg).sum()) for f, (_, wt) in zip(fits, balanced)}
+    return tex, gen, {"per_view": per_view, "rejected": rejected}

@@ -30,14 +30,23 @@ from ai.faceverse_adapter import (
     load_rgb,
 )
 from ai.mesh_export import ATLAS_CELLS, build_atlas, build_mesh, export_glb
+from ai.multiview import LandmarkFitter, coeffs_with_id, fuse_identity, fusion_mode
 from ai.nose_masks import MASK_NAMES, MP_NOSE, build_masks, landmark_vertices, nose_gate, snap_centerline
 from ai.texture_projection import bake_texture, photo_region, uv_texel_map
+from ai.view_validation import (
+    REQUIRED_VIEWS,
+    ViewPolicy,
+    ViewValidationError,
+    check_view,
+    coeff_layout,
+    face_sharpness,
+    yaw_deg,
+)
 from services.api.adapter import AdapterUnavailable
 
 TEX_RES = 2048
 CACHE_DIR = Path(__file__).resolve().parents[1] / "models/cache"
 SCALE = {"unit": "mm_estimated", "mm_to_world": None, "source": "pending_calibration"}
-YAW_INDEX = 156 + 177 + 251 + 27 + 1  # id, exp, tex, gamma, then angles (x, y, z)
 
 _runner: Optional[FaceVerseRunner] = None
 
@@ -83,6 +92,7 @@ def reconstruct_subject(
     left_profile_path: Optional[str] = None,
     video_path: Optional[str] = None,
     output_dir: Optional[str] = None,
+    policy: Optional[ViewPolicy] = None,
 ) -> dict:
     import cv2
     import torch
@@ -107,40 +117,74 @@ def reconstruct_subject(
     timings["model_load_ms"] = (time.perf_counter() - t) * 1000 if first_load else 0.0
     fvd = runner.fvd
 
-    # --- per-view fit -----------------------------------------------------------
+    # --- per-view fit + validation --------------------------------------------------
+    policy = policy or ViewPolicy()
+    layout = coeff_layout(fvd)
     views = [("front", front_path), ("right_45", right_45_path), ("left_45", left_45_path),
              ("right_profile", right_profile_path), ("left_profile", left_profile_path)]
-    fits, skipped = [], {}
+    fits, skipped, problems, view_checks = [], {}, {}, {}
     for name, path in views:
         if path is None:
             continue
         t = time.perf_counter()
         img = load_rgb(path)
-        timings[f"validation_{name}_ms"] = (time.perf_counter() - t) * 1000
         try:
             f = runner.fit(img, name)
-        except ValueError as e:
-            if name in ("front", "right_45", "left_45"):
-                raise ValueError(f"{name}: face not usable ({e})") from None
-            skipped[name] = "no single face"
+        except ValueError as e:  # not exactly one face / no landmarks
+            problems[name] = [str(e).split(": ", 1)[-1]]
+            view_checks[name] = {"status": "rejected", "problems": problems[name]}
             continue
-        fits.append(f)
+        face_px = float(np.ptp(f.lms2d[:, 0]))
+        yaw, sharp = yaw_deg(f.coeffs, layout), face_sharpness(img, f.lms2d)
+        issues = check_view(name, yaw, sharp, face_px, policy)
+        timings[f"validation_{name}_ms"] = (time.perf_counter() - t) * 1000 - f.timings_ms["landmarks_ms"] \
+            - f.timings_ms["inference_ms"]
         timings[f"landmarks_{name}_ms"] = f.timings_ms["landmarks_ms"]
         timings[f"inference_{name}_ms"] = f.timings_ms["inference_ms"]
-        log.append(f"{name}: fitted, est. yaw {np.rad2deg(f.coeffs[YAW_INDEX]):+.1f} deg, "
-                   f"image {img.shape[1]}x{img.shape[0]}")
+        view_checks[name] = {"status": "rejected" if issues else "ok", "yaw_deg": round(yaw, 1),
+                             "sharpness": round(sharp, 1), "face_px": round(face_px), "problems": issues}
+        log.append(f"{name}: yaw {yaw:+.1f} deg, sharpness {sharp:.0f}, face {face_px:.0f} px, "
+                   f"image {img.shape[1]}x{img.shape[0]}" + (f" -> REJECTED: {'; '.join(issues)}" if issues else ""))
+        if issues:
+            problems[name] = issues
+            continue
+        fits.append(f)
+    required_bad = {k: v for k, v in problems.items() if k in REQUIRED_VIEWS}
+    if required_bad:
+        raise ViewValidationError(required_bad)
+    for k, v in problems.items():  # optional profile views: skipped, never used, never advertised
+        skipped[k] = "; ".join(v)
     if video_path:
+        skipped["video"] = "provided, not used by this pipeline version"
         log.append("video: provided, not used by this pipeline version")
     front = fits[0]
-    timings["multiview_fit_ms"] = 0.0
-    log.append("geometry: front-view FaceVerse identity+expression; multi-view identity fusion not implemented")
+
+    # --- geometry source: front fit (default) or EXPERIMENTAL identity fusion -------
+    t = time.perf_counter()
+    mode = fusion_mode()
+    geom_vs = front.vs_canonical
+    fusion_info = {"mode": "off"}
+    if mode == "off":
+        geometry_source, multiview_fusion = "front_view_fit", "not_implemented"
+        log.append("geometry: front-view FaceVerse identity+expression; multi-view identity fusion off "
+                   "(experimental flag RHINO_MULTIVIEW_FUSION)")
+    else:
+        id_vec, fusion_info = fuse_identity(fits, LandmarkFitter(runner), mode)
+        c = torch.tensor(coeffs_with_id(front.coeffs, id_vec, layout)[None], dtype=torch.float32, device=runner.device)
+        with torch.no_grad():
+            geom_vs = runner.fvr.from_coeffs(c, [front.bbox])[0][0]
+        geometry_source, multiview_fusion = "front_expression_pose_multiview_identity", f"experimental_{mode}"
+        log.append(f"geometry: EXPERIMENTAL identity fusion '{mode}' over {[f.name for f in fits]}; "
+                   "front view's expression/eyes kept; not validated as more accurate")
+    timings["multiview_fit_ms"] = (time.perf_counter() - t) * 1000
 
     # --- texture ------------------------------------------------------------------
     t = time.perf_counter()
     head_t = int(fvd["tri_inds"][0])
     tri_id, bary = uv_texel_map(fvd["uv"], fvd["tri_uv"][:head_t], TEX_RES,
                                 cache=CACHE_DIR / f"faceverse_v4_head_uvmap_{TEX_RES}.npz")
-    tex, gen, per_view = bake_texture(fits, fvd["tri"][:head_t], tri_id, bary, front.model_colors, photo_region(fvd))
+    tex, gen, tex_stats = bake_texture(fits, fvd["tri"][:head_t], tri_id, bary, front.model_colors, photo_region(fvd))
+    per_view = tex_stats["per_view"]
     atlas = build_atlas(tex, fvd)
     gen_atlas = np.ones(atlas.shape[:2], bool)  # eyes (template) + empty = generated
     gen_atlas[:, :TEX_RES] = gen
@@ -148,12 +192,12 @@ def reconstruct_subject(
     occ = tri_id >= 0
     photo_frac = float((~gen[occ]).mean())
     for k, v in per_view.items():
-        log.append(f"texture: {k} contributed {v} texels")
+        log.append(f"texture: {k} contributed {v} texels, {tex_stats['rejected'][k]} rejected by photo-space face mask")
     log.append(f"texture: {photo_frac:.1%} of head texels from photos; rest FaceVerse model colour (flagged)")
 
     # --- geometry, centerline snap, export ----------------------------------------
     t = time.perf_counter()
-    vertices, faces, uv, normals, segments, seam_src = build_mesh(fvd, front.vs_canonical)
+    vertices, faces, uv, normals, segments, seam_src = build_mesh(fvd, geom_vs)
     n_head = int(fvd["ver_inds"][0])
     gate = nose_gate(fvd, vertices[:n_head])
     head_snapped, cx, shift, centre = snap_centerline(fvd, vertices[:n_head], gate)
@@ -222,10 +266,23 @@ def reconstruct_subject(
         "coordinate_system": "RH_Y_UP_Z_FORWARD",
         "source_views": [f.name for f in fits],
         "skipped_views": skipped,
-        "geometry_source": "front_view_fit",
-        "multiview_fusion": "not_implemented",
+        "view_checks": view_checks,
+        "view_policy": {"yaw_ranges_deg": policy.yaw_ranges_deg, "min_sharpness": policy.min_sharpness,
+                        "min_face_px": policy.min_face_px, "yaw_source": "FaceVerse angles[1]"},
+        "geometry_source": geometry_source,
+        "multiview_fusion": multiview_fusion,
+        "multiview_fusion_info": fusion_info,
         "texture_source": "projected_user_photos",
         "texture_photo_fraction_head": round(photo_frac, 4),
+        "texture_stats": {
+            "photo_space_mask": "per-view convex hull of MediaPipe 478 landmarks, 3% feather",
+            "head_texels": int(occ.sum()),
+            "photo_fraction_head": round(photo_frac, 4),
+            "fallback_fraction_head": round(1 - photo_frac, 4),
+            "per_view_texels": per_view,
+            "rejected_by_face_mask": tex_stats["rejected"],
+            "eyes": "template",
+        },
         "texture_fill": "FaceVerse model colour, gain-matched, flagged in private texture_generated_mask.png",
         "eyes_texture": "FaceVerse template (not from photos)",
         "atlas_cells": ATLAS_CELLS,
@@ -250,8 +307,8 @@ def reconstruct_subject(
         "landmarks": {"url": "landmarks.json", "coordinate_space": "mesh"},
         "scale": dict(SCALE),
         "created_at": datetime.now(timezone.utc).isoformat(),
-        "pipeline": {"name": "faceverse_v4_photo_projection", "geometry_source": "front_view_fit",
-                     "multiview_fusion": "not_implemented"},
+        "pipeline": {"name": "faceverse_v4_photo_projection", "geometry_source": geometry_source,
+                     "multiview_fusion": multiview_fusion},
     }
     artifacts = {
         "baseline_glb": glb_name,
@@ -265,7 +322,11 @@ def reconstruct_subject(
 
 
 class FaceVerseAdapter:
-    """Object to inject: ``create_app(adapter=FaceVerseAdapter())``. Loads the model lazily once."""
+    """Object to inject: ``create_app(adapter=FaceVerseAdapter())``. Loads the model lazily once.
+    ``policy`` overrides the view checks (yaw ranges, blur, face size); default ``ViewPolicy()``."""
+
+    def __init__(self, policy: Optional[ViewPolicy] = None):
+        self.policy = policy
 
     def reconstruct_subject(
         self,
@@ -278,7 +339,7 @@ class FaceVerseAdapter:
         output_dir: Optional[str] = None,
     ) -> dict:
         return reconstruct_subject(front_path, right_45_path, left_45_path, right_profile_path,
-                                   left_profile_path, video_path, output_dir)
+                                   left_profile_path, video_path, output_dir, policy=self.policy)
 
     def warmup(self) -> None:
         get_runner()

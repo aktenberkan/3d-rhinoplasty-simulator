@@ -2,7 +2,8 @@
 
 Run with the AI venv:  ~/workspace/rhino-ai/.venv/bin/python -m pytest tests/test_ai_reconstruct_smoke.py
 NOTE: uses the single upstream example photo for all three views, so it checks
-structure/contract only, not multi-view behaviour or likeness.
+structure/contract only, not multi-view behaviour or likeness. Yaw ranges are
+widened for that reason (the default policy would correctly reject it as 45-degree views).
 """
 import io
 import json
@@ -18,14 +19,57 @@ if not torch.cuda.is_available():
     pytest.skip("CUDA not available", allow_module_level=True)
 
 
+IMG = str(adapter_mod.FACEVERSE_DIR / "example/input/test.jpg")
+
+
+def _wide_policy():
+    from ai.view_validation import DEFAULT_YAW_RANGES_DEG, ViewPolicy
+
+    return ViewPolicy(yaw_ranges_deg={k: (-180.0, 180.0) for k in DEFAULT_YAW_RANGES_DEG})
+
+
 @pytest.fixture(scope="module")
 def result(tmp_path_factory):
     from ai.reconstruct import FaceVerseAdapter
 
     root = tmp_path_factory.mktemp("artifacts")
-    img = str(adapter_mod.FACEVERSE_DIR / "example/input/test.jpg")
-    res = FaceVerseAdapter().reconstruct_subject(img, img, img, output_dir=str(root / "job1"))
+    res = FaceVerseAdapter(policy=_wide_policy()).reconstruct_subject(IMG, IMG, IMG, output_dir=str(root / "job1"))
     return root, res
+
+
+def test_coeff_layout_matches_upstream_split_coeffs():
+    from ai.reconstruct import get_runner
+    from ai.view_validation import coeff_layout
+
+    fvr = get_runner().fvr
+    L = coeff_layout(fvr.fvd)
+    c = torch.arange(L["total"], dtype=torch.float32)[None]
+    parts = fvr.split_coeffs(c)
+    for name, got in zip(("id", "exp", "tex", "gamma", "angles", "trans", "eyes"), parts):
+        assert got[0].tolist() == c[0, L[name]].tolist(), name
+
+
+def test_front_photo_in_45_slot_is_rejected(tmp_path):
+    from ai.reconstruct import FaceVerseAdapter
+    from ai.view_validation import ViewValidationError
+
+    with pytest.raises(ViewValidationError) as e:
+        FaceVerseAdapter().reconstruct_subject(IMG, IMG, IMG, output_dir=str(tmp_path / "bad"))
+    assert set(e.value.problems) == {"right_45", "left_45"}
+    assert "looks like front" in str(e.value)
+
+
+def test_experimental_fusion_flag_passes_validator(tmp_path, monkeypatch):
+    from ai.reconstruct import FaceVerseAdapter
+    from services.api.results import validate_result
+    from services.api.storage import ArtifactStore
+
+    monkeypatch.setenv("RHINO_MULTIVIEW_FUSION", "id_weighted")
+    res = FaceVerseAdapter(policy=_wide_policy()).reconstruct_subject(IMG, IMG, IMG, output_dir=str(tmp_path / "f1"))
+    validate_result(res, "f1", ArtifactStore(tmp_path))
+    meta = json.loads((tmp_path / "f1/reconstruction_metadata.json").read_text())
+    assert meta["multiview_fusion"] == "experimental_id_weighted"
+    assert meta["geometry_source"] != "front_view_fit"
 
 
 def test_backend_validate_result_accepts_output(result):
@@ -36,6 +80,10 @@ def test_backend_validate_result_accepts_output(result):
     published = validate_result(res, "job1", ArtifactStore(root))
     assert len(published["capabilities"]["nose_tools"]) == 6
     assert json.loads((root / "job1/model.json").read_text())["texture"]["source"] == "projected_user_photos"
+    meta = json.loads((root / "job1/reconstruction_metadata.json").read_text())
+    assert meta["geometry_source"] == "front_view_fit" and meta["multiview_fusion"] == "not_implemented"
+    st = meta["texture_stats"]
+    assert 0 < st["photo_fraction_head"] < 1 and set(st["rejected_by_face_mask"]) == {"front", "right_45", "left_45"}
 
 
 def test_vertex_order_and_anatomy(result):
