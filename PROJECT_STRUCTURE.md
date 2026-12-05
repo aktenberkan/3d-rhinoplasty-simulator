@@ -26,4 +26,4 @@
 └── CODEX_BOOTSTRAP_PROMPT_TR.md
 ```
 
-Empty implementation folders intentionally contain only ownership/readme markers. Codex should implement the Team Lead-owned files after reading all planning documents.
+Team Lead implementation now lives in `services/api/` (main, adapter, jobs, storage, uploads, results, schemas) and `geometry/` (nose_regions, deform, export). Tests cover contracts, geometry, API and GLB roundtrip with synthetic fixtures. Scripts provide environment checks, loopback smoke, mesh validation and geometry benchmarks. `apps/web/` and `ai/` remain ownership scaffolds; no real AI/frontend integration is claimed. Read the handoff and setup documents in `docs/`.

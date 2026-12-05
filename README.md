@@ -59,7 +59,33 @@ Open small PRs into `integration`. Promote a tested release from `integration` t
 
 ## Local development
 
-The repository is initially a scaffold. Follow [`CODEX_BOOTSTRAP_PROMPT_TR.md`](CODEX_BOOTSTRAP_PROMPT_TR.md) to implement Team Lead Milestone 1. Backend commands and dependencies should be updated by the implementation PR once the API exists.
+The Team Lead foundation is implemented: shared schema validation, six pure NumPy deformation controls, upload validation, in-memory jobs and registered output serving. **The AI adapter is not connected**: normal reconstruction requests end in `adapter_unavailable`; no face is synthesized by the API. Frontend remains owned by Person 2.
+
+Use Python 3.9.25 and the exact locks. Inspect an existing environment before installing; do not sync these locks into Person 3's established AI environment. For a new backend environment:
+
+```bash
+uv python install 3.9.25
+uv venv --python 3.9.25 .venv
+uv pip sync --python .venv/bin/python requirements-dev.txt
+source .venv/bin/activate
+python -m pytest -q
+ruff check .
+python scripts/smoke_api.py
+python -m uvicorn services.api.main:app --host 127.0.0.1 --port 8000
+```
+
+`GET /health` returns service health and honest model readiness. Multipart `POST /api/v1/reconstruct` requires `front`, `right_45`, `left_45` and `consent=true`; optional profiles/video remain supported. Poll `/api/v1/jobs/{job_id}` and fetch `/api/v1/jobs/{job_id}/result` only on ready. Inputs are private and deleted after completion/failure; output URLs are registered separately. Default: JPEG/PNG, 128–8192 px per axis, 10 MiB per file, 80 MiB total. No raw input static mount exists.
+
+- [Setup, exact versions and Windows commands](docs/development-setup.md)
+- [Frontend handoff and slider formulas](docs/frontend-backend-handoff.md)
+- [AI adapter, artifacts and masks handoff](docs/ai-backend-handoff.md)
+- [Architecture and limitations](docs/architecture.md)
+- [Integration / hidden-test QA gates](docs/integration-qa.md)
+- [Measured milestone report](docs/team-lead-milestone-report.md)
+
+Geometry uses `RegionMasks` bound to exact exported baseline buffers. All six parameters are supplied each update; mm edits require a justified scale, while zero identity and degree-only rotation work without it. GLB export has a tested single-primitive Python helper. A browser deformation bridge and real model integration are still pending.
+
+Python 3.9 is EOL and retained for verified upstream compatibility in this temporary private-network prototype. SciPy, PyTorch, CUDA and checkpoints are not part of the Team Lead installation.
 
 ## Data handling
 
