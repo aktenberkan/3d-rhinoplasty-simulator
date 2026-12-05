@@ -440,3 +440,47 @@ All remain unverified, production false, `mm_to_world=null`. No five-view person
 anatomical mapping, likeness, absolute scale or RTX acceptance gate is promoted by
 this sampling repair. Atlas-wide mip antialiasing is intentionally unavailable until
 a future unwrap/filtering design can preserve chart isolation.
+
+
+## Per-view eye diagnosis and source-bound detector caches
+
+Replayed the same four-view development checkpoint without optimization or geometry
+changes. Per-photo canonical textures show a clear frontal iris contribution and
+inconsistent oblique/profile iris positions; the weighted all-view texture blends them.
+The current correspondence file has four eye corners but no direct iris or eyelid
+contour observations. Per-view eye parameters therefore lack direct gaze constraints.
+Candidate corner mean errors (original1350px images): front7.998, right45 4.831,
+left45 7.838, right-profile28.069. Profile candidates include hidden/unreviewed points;
+these values are diagnostics, not accepted anatomical NME. Increasing angular normal
+power2→8 preserved photo coverage and reduced some mixing but did **not** resolve the
+iris mismatch. Default production blending remains power2. No likeness gate passed.
+
+New private CLI `diagnose_flame_texture` emits per-photo detector/projected overlays,
+individual source-texture renders, aspect-preserving eye crops, combined texture and
+hash-bound JSON evidence. Checkpoint replay is shared with texture rebake and still
+requires exact source GLB geometry reproduction. All outputs remain unverified and
+outside Git. Final package: `/tmp/flame2023-private/eye-registration-review-v2/`;
+angular-weight experiment: `/tmp/flame2023-private/eye-registration-angle8-v2/`.
+
+The diagnosis exposed missing automatic-cache image provenance. Added a v2 binding
+for exact image/archive SHA, subject/view, dimensions and official task SHA/version.
+The benchmark refuses missing/mismatched cache binding before using detector targets,
+records the reason privately, and emits no fitted subject/GLB on that failure. Reviewed
+manual observations remain independently image-bound and can be supplied without an
+automatic cache for their view. Preprocessing refuses overwriting a completed summary.
+
+All510 images were processed into a new private directory (8.37s CPU initial run):
+332 one-face,178 no-face;185 optional-profile issues in total, unchanged from earlier
+results. No mandatory triplet failures. New bound-cache A/B/C/D run (160-step budget,
+front-IOD, left45 scoring-only holdout) exactly reproduces **all parameter arrays** from
+the old cache run, not merely similar metrics; all four guarded meshes remain free of
+inverted/collapsed faces. B holdout face0.027600/nose0.030363; C0.028629/0.032085;
+D0.025591/0.030610. These unverified scores do not justify enabling nose-aware fitting.
+Elapsed12.58s includes fitting/QA for the four candidates, excludes texture/upload/browser;
+not an RTX speed claim. No new participant or five-view acceptance is claimed.
+
+New tests cover cache photo/view/task substitution, legacy rejection, dimensions,
+mutation isolation and analytic angular weighting/unchanged coverage. Full actual-asset
+Python suite **248 passed,2 skipped**, one expected width warning. Private actual CLI
+legacy rejection emitted no GLB and stored its failure. Surface/ROI approval, reviewed
+profile/iris observations, likeness, calibrated scale and RTX5070 acceptance remain open.

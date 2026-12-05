@@ -320,3 +320,43 @@ It performs no fitting, anatomical approval or physical calibration. Private fin
 run: `/tmp/flame2023-private/texture-texel-centers-v2/`; browser inspection:
 `/tmp/flame2023-private/browser-texel-centers-v2/index.html`. The source still uses four
 views and unverified correspondence. Improved texture sampling is not likeness proof.
+
+
+## Hash-bound automatic observations and eye registration diagnosis
+
+Automatic caches now require `london-detector-observation-v2` binding: exact image and
+archive SHA, anonymous subject, view role, decoded dimensions, detector task SHA/version
+and coordinate convention. This is provenance, not anatomical approval or a signature
+from a trusted annotator. Old caches with only landmark coordinates are rejected;
+regenerate into a **new** private directory using `preprocess_london_face_set`. Existing
+summary directories cannot be overwritten. Complete manual observations keep their own
+image-bound review protocol and do not require an automatic cache for that view.
+
+Final local cache: `/tmp/flame2023-private/london-qa-bound-v2-clean/`. Use this path as
+`--observations` for subsequent benchmarks. The former `london-qa-native32` artifacts
+remain historical. A cache mismatch is persisted to the private benchmark failure
+report and aborts before fitting/output. No filename-only migration is allowed.
+
+Inspect source-photo registration and separate texture contributions while replaying
+exactly the same fitted geometry:
+
+```bash
+python -m scripts.diagnose_flame_texture /private/manifest.json \
+  --benchmark-report /private/previous-fit/report.json --subject subject_HASH \
+  --mapping /private/review/mapping.json --observations /private/new-observations \
+  --allow-unverified --output /private/new-eye-review
+```
+
+`--allow-unverified` is diagnostic only; it never enables production. The report hashes
+mapping, checkpoint and observation files. Eye crops preserve aspect ratio and compare
+individual source contributions with the all-view blend. Candidate corner distances
+can include hidden/unreviewed points and are **not** heldout NME or true 3D errors.
+The current 13-point surface candidate includes four eye corners but no iris/eyelid
+contour observations. Direct gaze/eyelid evidence and reviewed visibility are still
+needed before claiming eye reconstruction fidelity.
+
+Both diagnosis and texture-only rebake support `--normal-power 8` as a local angular
+weight experiment. Production stays at power2. The tested power8 candidate did not
+resolve double iris imagery; it is not promoted or presented as a fitting gain. No
+photo/mesh was altered to hide registration error. Final private inspection package:
+`/tmp/flame2023-private/eye-registration-review-v2/index.html`.

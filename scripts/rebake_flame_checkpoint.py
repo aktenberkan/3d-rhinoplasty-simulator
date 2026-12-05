@@ -23,32 +23,24 @@ from geometry.export import load_editable_glb
 from scripts.inspect_london_face_set import private_output, verify_manifest_archive
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("manifest")
-    parser.add_argument("--benchmark-report", required=True)
-    parser.add_argument("--subject", required=True)
-    parser.add_argument("--output", required=True)
-    args = parser.parse_args()
-    out = private_output(Path(args.output) / "report.json").parent
-    if (out / "report.json").exists():
-        raise FileExistsError("choose a new private rebake output directory")
-    manifest = json.loads(Path(args.manifest).read_text())
+def replay_checkpoint(manifest_path, benchmark_report, subject):
+    """Read-only replay; reject any geometry drift from the original private GLB."""
+    manifest = json.loads(Path(manifest_path).read_text())
     verify_manifest_archive(manifest)
-    previous = json.loads(Path(args.benchmark_report).read_text())
+    previous = json.loads(Path(benchmark_report).read_text())
     if previous.get("asset", {}).get("weights_sha256") is None:
         raise ValueError("source benchmark asset provenance required")
-    record = next(r for r in previous["subjects"] if r["subject_id"] == args.subject)
+    record = next(r for r in previous["subjects"] if r["subject_id"] == subject)
     if record["split"] != "development":
         raise ValueError("rebake limited to development identities")
     original = record["candidates"]["fullview_demonstration"]
     roles = original["fit_views"]
     if len(set(roles)) != len(roles) or not {"front", "right_45", "left_45"} <= set(roles):
         raise ValueError("source checkpoint needs unique required view slots")
-    rows = {r["view"]: r for r in manifest["files"] if r["subject_id"] == args.subject}
+    rows = {r["view"]: r for r in manifest["files"] if r["subject_id"] == subject}
     if any(rows[r]["split"] != "development" for r in roles):
         raise ValueError("identity split mismatch")
-    source_dir = Path(args.benchmark_report).parent / args.subject
+    source_dir = Path(benchmark_report).parent / subject
     checkpoint = source_dir / "fullview_PRIVATE_parameters.npz"
     source_glb = source_dir / "fullview_UNVERIFIED.glb"
     arrays, asset = load_asset()
@@ -98,8 +90,50 @@ def main():
                     projected=np.column_stack((projected[i] * image.shape[1], posed[i, :, 2])),
                 )
             )
+    return dict(
+        manifest=manifest,
+        rows=rows,
+        original=original,
+        roles=roles,
+        arrays=arrays,
+        neutral=neutral,
+        views=views,
+        uv=uv,
+        ef=ef,
+        source=source,
+        size=size,
+        asset=asset,
+        checkpoint=checkpoint,
+        source_glb=source_glb,
+    )
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("manifest")
+    parser.add_argument("--benchmark-report", required=True)
+    parser.add_argument("--subject", required=True)
+    parser.add_argument("--output", required=True)
+    parser.add_argument("--normal-power", type=float, default=2.0)
+    args = parser.parse_args()
+    out = private_output(Path(args.output) / "report.json").parent
+    if (out / "report.json").exists():
+        raise FileExistsError("choose a new private rebake output directory")
+    context = replay_checkpoint(args.manifest, args.benchmark_report, args.subject)
+    original = context["original"]
+    roles = context["roles"]
+    arrays = context["arrays"]
+    neutral = context["neutral"]
+    views = context["views"]
+    uv = context["uv"]
+    ef = context["ef"]
+    source = context["source"]
+    size = context["size"]
+    asset = context["asset"]
+    checkpoint = context["checkpoint"]
+    source_glb = context["source_glb"]
     started = time.perf_counter()
-    texture, coverage = bake(arrays["f"], uv, ef, size, views)
+    texture, coverage = bake(arrays["f"], uv, ef, size, views, normal_power=args.normal_power)
     mesh = export_checked(
         out / "rebaked_UNVERIFIED.glb",
         neutral[source],

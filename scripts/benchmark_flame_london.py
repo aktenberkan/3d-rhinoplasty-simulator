@@ -29,6 +29,7 @@ from ai.flame2023.fitting import fit, score_holdout
 from ai.flame2023.landmarks import SurfaceLandmarks
 from ai.flame2023.mesh_export import export_checked
 from ai.flame2023.model import FlameModel
+from ai.flame2023.observation_cache import validate_cached_observation
 from ai.flame2023.observations import manual_observation
 from ai.flame2023.parameters import choose_device
 from ai.flame2023.provenance import code_provenance, runtime_provenance
@@ -181,6 +182,7 @@ def main():
                     model_load_seconds=model_load_seconds,
                     holdout_role=args.held_out,
                     normalizer_policy=args.normalizer,
+                    automatic_observation_cache="photo_subject_view_archive_task_hash_bound_v2",
                     camera_initializer="centered_positive_isotropic_least_squares_v2",
                     peak_vram_mb=torch.cuda.max_memory_allocated() / 2**20 if device == "cuda" else None,
                     asset=asset,
@@ -196,6 +198,14 @@ def main():
             )
         )
 
+    def checked_cache(observation, row, shape=None):
+        try:
+            return validate_cached_observation(observation, row, manifest["archive_sha256"], shape)
+        except ValueError as error:
+            failures.append(dict(subject_id=row["subject_id"], view=row["view"], reason=str(error)))
+            persist_report()
+            raise
+
     with zipfile.ZipFile(manifest["archive_path"]) as archive:
         for subject in subjects:
             subject_dir = out / subject
@@ -210,13 +220,19 @@ def main():
             photos = {}
             cameras = {}
             for row in rows:
-                observation = json.loads(
-                    (Path(args.observations) / f"{subject}_{row['view']}.json").read_text()
-                )
                 has_manual = manual_document is not None and row["view"] in manual_document.get("views", {})
+                observation = (
+                    {}
+                    if has_manual
+                    else json.loads((Path(args.observations) / f"{subject}_{row['view']}.json").read_text())
+                )
+                if not has_manual:
+                    checked_cache(observation, row)
                 if not has_manual and (not observation["valid"] or observation.get("problems")):
                     continue
                 photo = load_rgb(io.BytesIO(archive.read(row["zip_member"])))
+                if not has_manual:
+                    checked_cache(observation, row, photo.shape)
                 manual = (
                     manual_observation(
                         manual_document, row, mapping, photo.shape, allow_unverified=args.allow_unverified

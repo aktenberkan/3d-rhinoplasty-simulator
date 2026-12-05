@@ -11,6 +11,8 @@ from pathlib import Path
 from PIL import Image, ImageDraw
 
 from ai.flame2023.detection import TASK_SHA256, FaceDetector, load_rgb, view_problems
+from ai.flame2023.observation_cache import bind_cached_observation
+from ai.flame2023.provenance import code_provenance, runtime_provenance
 from scripts.inspect_london_face_set import private_output, verify_manifest_archive
 
 
@@ -21,6 +23,8 @@ def main():
     p.add_argument("--output", required=True)
     args = p.parse_args()
     out = private_output(Path(args.output) / "summary.json").parent
+    if (out / "summary.json").exists():
+        raise FileExistsError("choose a new private preprocessing output directory")
     manifest = json.loads(Path(args.manifest).read_text())
     verify_manifest_archive(manifest)
     detector = FaceDetector(args.task)
@@ -30,7 +34,8 @@ def main():
     qa_subjects = sorted({r["subject_id"] for r in manifest["files"] if r["split"] == "development"})[:12]
     with zipfile.ZipFile(manifest["archive_path"]) as archive:
         for row in manifest["files"]:
-            rgb = load_rgb(io.BytesIO(archive.read(row["zip_member"])))
+            payload = archive.read(row["zip_member"])
+            rgb = load_rgb(io.BytesIO(payload))
             observation = detector.observe(rgb)
             if observation["valid"]:
                 observation["problems"] = view_problems(
@@ -40,6 +45,9 @@ def main():
                     observation["crop_size"][0],
                     1,
                 )
+            observation = bind_cached_observation(
+                observation, row, manifest["archive_sha256"], payload, rgb.shape
+            )
             name = f"{row['subject_id']}_{row['view']}.json"
             dest = out / name
             dest.write_text(json.dumps(observation))
@@ -84,6 +92,10 @@ def main():
         reference_kind="london_2d_only",
         ground_truth_3d=False,
         images=len(rows),
+        cache_schema="london-detector-observation-v2",
+        code=code_provenance(),
+        runtime=runtime_provenance(),
+        archive_sha256=manifest["archive_sha256"],
         task_sha256=TASK_SHA256,
         face_counts=dict(Counter(r["face_count"] for r in rows)),
         failures=sum(bool(r["problems"]) for r in rows),

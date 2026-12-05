@@ -37,7 +37,13 @@ def bilinear(image, xy):
     )
 
 
-def bake(faces, uv, export_faces, size, views, *, depth_tolerance=1e-3):
+def bake(faces, uv, export_faces, size, views, *, depth_tolerance=1e-3, normal_power=2.0):
+    if (
+        isinstance(normal_power, (bool, np.bool_))
+        or not np.isfinite(normal_power)
+        or not 1 <= normal_power <= 16
+    ):
+        raise ValueError("normal_weight_power must be finite in [1,16]")
     # views: image, original per-view posed vertices, original projected image XY/camera Z.
     chart = np.column_stack((np.round(uv * size - 0.5, 9), np.zeros(len(uv))))
     _, ids, bary = rasterize(chart, export_faces, size, size)
@@ -80,7 +86,7 @@ def bake(faces, uv, export_faces, size, views, *, depth_tolerance=1e-3):
         good &= np.isfinite(z) & (same_face | (np.abs(z - xyz[:, 2]) <= tolerance))
         n = normals(np.asarray(view["vertices"]), faces)
         normal = (n[faces[face_ids]] * b[:, :, None]).sum(1)
-        weight = np.maximum(normal[:, 2], 0) ** 2 * good
+        weight = np.maximum(normal[:, 2], 0) ** normal_power * good
         color = bilinear(image, xy)
         accum += color * weight[:, None]
         total += weight
@@ -111,6 +117,7 @@ def bake(faces, uv, export_faces, size, views, *, depth_tolerance=1e-3):
         fallback_fraction=float((~sourced).mean()) if len(sourced) else 1,
         fallback="neutral_gray_unobserved",
         view_contributions=contributions,
+        normal_weight_power=float(normal_power),
         method="triangle_charts_zbuffer_normal_weighted_texel_centers_v2",
         uv_convention="top_down_texel_centers_(i+0.5)/size",
         padding="nearest_same_chart_reserved_tile_excluded_from_coverage",

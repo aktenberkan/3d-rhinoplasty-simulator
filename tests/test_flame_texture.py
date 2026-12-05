@@ -122,3 +122,40 @@ def test_export_declares_linear_sampler_for_independent_triangle_charts(tmp_path
     tree = json.loads(payload[20 : 20 + length])
     sampler = tree["samplers"][tree["textures"][0]["sampler"]]
     assert sampler == dict(minFilter=9729, magFilter=9729, wrapS=33071, wrapT=33071)
+
+
+def test_normal_weight_power_has_analytic_effect_without_changing_coverage():
+    faces = np.array([[0, 1, 2]])
+    vertices = np.array([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]])
+    angle = np.pi / 4
+    rotation = np.array([[np.cos(angle), 0, np.sin(angle)], [0, 1, 0], [-np.sin(angle), 0, np.cos(angle)]])
+    projected = np.array([[2.0, 2.0, 0.0], [20.0, 2.0, 0.0], [2.0, 20.0, 0.0]])
+    views = [
+        dict(
+            name="front",
+            image=np.full((25, 25, 3), [240, 0, 0], np.uint8),
+            vertices=vertices,
+            projected=projected,
+        ),
+        dict(
+            name="oblique",
+            image=np.full((25, 25, 3), [0, 0, 240], np.uint8),
+            vertices=vertices @ rotation.T,
+            projected=projected,
+        ),
+    ]
+    uv, ef, _, size = triangle_atlas(faces)
+    fractions = []
+    for power in (2, 8):
+        texture, report = bake(faces, uv, ef, size, views, normal_power=power)
+        ratio = np.cos(angle) ** power
+        np.testing.assert_allclose(texture[5, 5], [240 / (1 + ratio), 0, 240 * ratio / (1 + ratio)], atol=1)
+        fractions.append(report["photo_fraction"])
+        assert report["normal_weight_power"] == power
+    assert fractions[0] == fractions[1] == 1
+
+
+@pytest.mark.parametrize("power", [True, 0, -1, 17, float("nan"), float("inf")])
+def test_invalid_normal_weight_power_rejected(power):
+    with pytest.raises(ValueError, match="normal_weight_power"):
+        bake(None, None, None, None, None, normal_power=power)
