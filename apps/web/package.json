@@ -8,6 +8,7 @@
     "build": "tsc -b && vite build",
     "typecheck": "tsc -b",
     "preview": "vite preview",
+    "check:head": "node --import ./scripts/head-checks/resolve-ts.mjs --experimental-strip-types --no-warnings scripts/head-checks/check.ts",
     "parity": "python3 scripts/deform-parity/make_fixture.py && node --experimental-strip-types --no-warnings scripts/deform-parity/check.ts"
   },
   "dependencies": {

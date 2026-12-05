@@ -166,7 +166,8 @@ function rowHeights(): number[] {
   return out;
 }
 
-function buildGeometry(): BufferGeometry {
+/** Geometry only (no canvas texture), also used by the head checks in Node. */
+export function buildGeometry(): BufferGeometry {
   const heights = rowHeights();
   const pos = new Float32Array((GRID_VERTS + STRIDE + 1) * 3);
   const uv = new Float32Array((GRID_VERTS + STRIDE + 1) * 2);
