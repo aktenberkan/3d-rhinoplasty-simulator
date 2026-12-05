@@ -81,3 +81,13 @@ Thumbs.db
 
 # TypeScript incremental build info
 *.tsbuildinfo
+
+# FLAME/London private data must remain outside the repository
+*.pkl
+*.task
+photos.zip
+private-data/
+*.npz
+*.npy
+*.pt
+*.pth

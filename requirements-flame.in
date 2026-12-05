@@ -1,0 +1,10 @@
+# Isolated FLAME environment. Do not sync into Person 3's existing environment.
+# Python 3.11.18 verified for local CPU/MPS development. On RTX 5070 install torch
+# from the CUDA 12.8 wheel index separately (sm_120); check existing versions first.
+torch==2.7.1
+numpy==1.26.4
+scipy==1.13.1
+Pillow==10.2.0
+trimesh==4.12.2
+mediapipe==0.10.20
+# Additional API/dev dependencies are specified by existing requirements-api/dev.
