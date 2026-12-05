@@ -54,6 +54,8 @@ Thumbs.db
 *.mtl
 *.glb
 *.gltf
+# Exception: MIT-licensed generic head template for mock mode (not a person; see assets/head-template/)
+!apps/web/public/models/head_template.glb
 
 # Personal media should never be committed accidentally
 *.heic
