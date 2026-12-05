@@ -51,6 +51,7 @@ def geometry(name, vertices, faces, masks, dtype):
         "weights": {k: a.tolist() for k, a in masks.items()},
         "pivot": masks.pivot.tolist(),
         "centerline_x": masks.centerline_x,
+        "width_fixed_vertices": masks.width_fixed_vertices.tolist(),
         "width_pairs": masks.width_pairs.tolist() if masks.width_pairs is not None else None,
         "vertex_order_hash": vh,
         "topology_id": th,
@@ -111,6 +112,7 @@ def evaluate(g, name, params=None, scale=0.1, mode=None):
             vertex_order_hash=g["vertex_order_hash"],
             topology_id=g["topology_id"],
             width_pairs=pairs,
+            width_fixed_vertices=g.get("width_fixed_vertices", []),
         )
         if mode == "changed_baseline":
             v[0, 2] += 0.01
@@ -300,6 +302,30 @@ def main():
                     )
                     add_cases(g)
                     fixtures.append(g)
+            # Asymmetric curved midline: width tools preserve X, projection can move Z.
+            _, cv, cf, cm = _make_mesh(Path(temp))
+            cv = cv.copy()
+            cv[27, 0] = 0.001
+            cw = {k: a.copy() for k, a in cm.items()}
+            cw["tip"][27] = 0.3
+            vh, th = mesh_identity(cv, cf)
+            cm = RegionMasks(
+                cv,
+                cf,
+                cw,
+                pivot=cm.pivot,
+                centerline_x=0,
+                vertex_order_hash=vh,
+                topology_id=th,
+                width_pairs=cm.width_pairs,
+                width_fixed_vertices=[27],
+            )
+            for dtype in ("float32", "float64"):
+                g = geometry("SYNTHETIC_curved_midline", cv, cf, cm, dtype)
+                evaluate(g, "fixed_identity", scale=None)
+                evaluate(g, "fixed_width", {**ZERO, "tip_width_mm": 0.5}, 0.1)
+                evaluate(g, "fixed_projection", {**ZERO, "tip_projection_mm": 0.5}, 0.1)
+                fixtures.append(g)
             # Explicit short-pivot synthetic fixture: both rotation endpoints must be accepted.
             _, rv, rf, rm = _make_mesh(Path(temp))
             for dtype in ("float32", "float64"):

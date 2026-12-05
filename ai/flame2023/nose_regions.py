@@ -18,6 +18,7 @@ def bind_reviewed_regions(document_path, weights_path, model_sha256, source, ver
         raise ValueError("nose_regions_model_hash_mismatch")
     if (
         document.get("review_status") != "approved"
+        or document.get("production_allowed") is False
         or not document.get("reviewer")
         or not document.get("protocol_version")
     ):
@@ -42,6 +43,20 @@ def bind_reviewed_regions(document_path, weights_path, model_sha256, source, ver
         if len(a) != len(b):
             raise ValueError("UV seam multiplicity differs across reviewed mirror pair")
         pairs.extend(zip(a.tolist(), b.tolist()))
+    fixed = np.asarray(document.get("width_fixed_vertices", []))
+    if fixed.ndim == 1 and fixed.size == 0:
+        fixed = np.empty(0, dtype=np.int64)
+    if (
+        fixed.ndim != 1
+        or fixed.dtype.kind not in "iu"
+        or (fixed.size and (fixed.min() < 0 or fixed.max() >= n))
+    ):
+        raise ValueError("invalid original width-fixed vertices")
+    if len(np.unique(fixed)) != len(fixed):
+        raise ValueError("original width-fixed vertices must be unique")
+    expanded_fixed = (
+        np.concatenate([occurrences[int(i)] for i in fixed]) if len(fixed) else np.empty(0, dtype=np.int64)
+    )
     mapped = {name: int(occurrences[i][0]) for name, i in indices.items()}
     pivot = vertices[mapped["subnasale"]]
     vh, th = mesh_identity(vertices, faces)
@@ -54,6 +69,7 @@ def bind_reviewed_regions(document_path, weights_path, model_sha256, source, ver
         vertex_order_hash=vh,
         topology_id=th,
         width_pairs=np.asarray(pairs, dtype=int).reshape(-1, 2),
+        width_fixed_vertices=expanded_fixed,
     )
     if any(not np.any(masks[name]) for name in MASK_NAMES):
         raise ValueError("empty reviewed mask")

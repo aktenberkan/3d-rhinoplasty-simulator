@@ -245,6 +245,7 @@ class Flame2023OpenAdapter:
             pivot=masks.pivot.tolist(),
             centerline_x=masks.centerline_x,
             width_pairs=masks.width_pairs.tolist(),
+            width_fixed_vertices=masks.width_fixed_vertices.tolist(),
         )
         (out / "nose_regions.json").write_text(json.dumps(regions))
         (out / "landmarks.json").write_text(

@@ -357,3 +357,29 @@ def test_incompatible_width_masks_prevent_ready_state(app, photos, failure):
         job_id = post(client, photos).json()["job_id"]
         assert client.get("/api/v1/jobs/" + job_id).json()["status"] == "failed"
         assert not app.state.artifacts.registered
+
+
+def test_all_fixed_width_support_cannot_advertise_six_tools(app, photos):
+    class FixedOnlyAdapter(SyntheticAdapter):
+        def reconstruct_subject(self, **kwargs):
+            from pathlib import Path
+
+            result = super().reconstruct_subject(**kwargs)
+            path = Path(kwargs["output_dir"]) / result["artifacts"]["nose_regions"]
+            regions = json.loads(path.read_text())
+            pairs = np.array(regions["width_pairs"])
+            with np.load(Path(kwargs["output_dir"]) / "masks.npz") as archive:
+                active = np.any(np.stack([archive[k] > 0 for k in MASK_NAMES]), axis=0)
+            inactive = ~active[pairs].any(axis=1)
+            assert inactive.any()
+            regions["width_pairs"] = pairs[inactive][:1].tolist()
+            remaining = ~np.isin(pairs[:, 0], np.array(regions["width_pairs"])[:, 0])
+            regions["width_fixed_vertices"] = pairs[remaining].ravel().tolist()
+            path.write_text(json.dumps(regions))
+            return result
+
+    app.state.adapter = FixedOnlyAdapter()
+    with TestClient(app) as client:
+        job_id = post(client, photos).json()["job_id"]
+        assert client.get("/api/v1/jobs/" + job_id).json()["status"] == "failed"
+        assert app.state.artifacts.registered == {}

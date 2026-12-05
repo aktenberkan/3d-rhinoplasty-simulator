@@ -73,3 +73,35 @@ def test_residual_zero_outside_fixed_roi_and_bounded_norm():
     assert torch.linalg.vector_norm(delta, dim=-1).max() <= 0.1 + 1e-7
     penalties = residual_regularization(delta, torch.tensor([[0, 1], [1, 2], [2, 3]]))
     assert all(torch.isfinite(p) for p in penalties.values())
+
+
+def test_width_fixed_original_indices_expand_to_every_uv_copy(geometry_case, tmp_path):
+    v, f, masks, _ = geometry_case
+    v = v.copy()
+    v[10, 0] = 0.17  # curved synthetic midline; never flatten the baseline
+    weights = {k: a.copy() for k, a in masks.items()}
+    weights["tip"][10] = 0.3
+    weights_path = tmp_path / "weights.npz"
+    np.savez(weights_path, **weights)
+    source = np.tile(np.arange(len(v)), 2)
+    final_v, final_f = v[source], np.vstack([f, f + len(v)])
+    doc = dict(
+        model_sha256="synthetic",
+        review_status="approved",
+        reviewer="synthetic_fixture",
+        protocol_version="synthetic-v1",
+        weights_sha256=sha256_file(weights_path),
+        centerline_x=0,
+        width_pairs=masks.width_pairs.tolist(),
+        width_fixed_vertices=[10],
+        landmark_vertices=dict(zip(ANATOMY, [4, 0, 8, 7, 6, 5])),
+    )
+    path = tmp_path / "regions.json"
+    path.write_text(json.dumps(doc))
+    bound, _ = bind_reviewed_regions(path, weights_path, "synthetic", source, final_v, final_f)
+    assert bound.width_fixed_vertices.tolist() == [10, 21]
+    assert len(bound.width_pairs) == 2 * len(masks.width_pairs)
+    doc["width_fixed_vertices"] = [[]]
+    path.write_text(json.dumps(doc))
+    with pytest.raises(ValueError, match="width-fixed"):
+        bind_reviewed_regions(path, weights_path, "synthetic", source, final_v, final_f)

@@ -84,10 +84,41 @@ The separate reviewed ROI document requires the model hash, protocol/reviewer/st
 `weights_sha256` of the private five-array NPZ, `landmark_vertices` for the six names,
 `centerline_x` and reviewed `width_pairs` (+X,−X). NPZ keys are `dorsal_hump`, `tip`,
 `alar_left`, `alar_right`, `bridge`. Indices refer to original FLAME order. Candidate
-geodesic ROIs overlap and approximate mirror pairs are **not** ready masks: manually
-review side support, tip/bridge separation, fixed subnasale/alar anchors, the centerline
-convention and exact pair coverage first. The binder rejects violations and seam
-multiplicity mismatch. No anatomy is inferred by the API binder.
+geodesic ROIs overlap and approximate mirror pairs are **not** ready masks. The private
+candidate compiler below makes smooth, disjoint supports and checks reflected oriented
+faces in the active vertex stars. Review side support, fixed subnasale/alar anchors,
+centerline convention and exact pair coverage separately. Numeric consistency does not
+approve anatomy. The binder rejects invalid support, seam multiplicity mismatch and
+an explicit `production_allowed=false`, including a document whose status was changed.
+
+Optional `width_fixed_vertices` is an integer list in original FLAME order. These
+reviewed midline hypotheses keep their existing X coordinates during width edits;
+projection/rotation can still affect them. Their coordinates are never flattened.
+Indices must be unique, in range and disjoint from pairs; all seam copies are expanded
+before binding. Omitting the field preserves the previous contract. Each width tool
+must still have active paired lateral vertices before the API can advertise it.
+
+Generate review candidates and official-template engineering QA privately:
+
+```bash
+python -m scripts.compile_flame_regions \
+  --mapping /tmp/flame2023-private/nose-review/mapping.unverified.v1.json \
+  --raw-weights /tmp/flame2023-private/nose-review/roi.unverified.v1.npz \
+  --output /tmp/flame2023-private/nose-review/compiled-v2
+python -m scripts.flame_region_tools_qa \
+  --mapping /tmp/flame2023-private/nose-review/mapping.unverified.v1.json \
+  --raw-weights /tmp/flame2023-private/nose-review/roi.unverified.v1.npz \
+  --output /tmp/flame2023-private/nose-review/tools-v2
+```
+
+Both scripts reject Git output directories. The compiler emits `unverified` regardless
+of point mapping status; Berkan must review the resulting ROI and mirror hypotheses
+independently. Its source mapping/weights/model hashes and code provenance are saved.
+The QA report tests positive nominal value 1 for five distance tools and 2° rotation,
+using a **test-only** scale of 0.001 times template height. It is not calibrated mm,
+full slider-range acceptance, personal likeness evidence or production activation.
+The QA index links the six-point surface picker and individual five-angle-plus-underside
+sheets; colored ROI and tool renders stay outside Git.
 
 UV seam copies are deterministic per-triangle charts (29928 exported vertices for
 9976 original faces). Geometric source indices remain explicit. Export/reload occurs

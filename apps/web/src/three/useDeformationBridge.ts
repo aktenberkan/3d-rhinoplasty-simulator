@@ -26,6 +26,7 @@ interface NoseRegionsJson {
   pivot: number[];
   centerline_x: number;
   width_pairs?: Array<[number, number]> | null;
+  width_fixed_vertices?: number[];
 }
 
 async function loadApiBridge(result: ReconstructionResult, baseline: BaselineMesh): Promise<DeformationBridge> {
@@ -55,6 +56,7 @@ async function loadApiBridge(result: ReconstructionResult, baseline: BaselineMes
     pivot: regions.pivot,
     centerlineX: regions.centerline_x,
     widthPairs: regions.width_pairs ?? null,
+    widthFixedVertices: regions.width_fixed_vertices,
   }, baseline.index);
   return createLocalBridge(masks, result.model?.scale.mm_to_world ?? null, 'api');
 }

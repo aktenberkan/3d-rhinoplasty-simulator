@@ -33,6 +33,7 @@ export interface RegionInput {
   pivot: ArrayLike<number>;
   centerlineX: number;
   widthPairs?: ReadonlyArray<readonly [number, number]> | null;
+  widthFixedVertices?: ArrayLike<number> | null;
 }
 export interface RegionMasks {
   readonly count: number;
@@ -42,6 +43,7 @@ export interface RegionMasks {
   readonly centerlineX: number;
   readonly widthPairs: ReadonlyArray<readonly [number, number]> | null;
   readonly widthSymmetryVerified: boolean;
+  readonly widthFixedVertices: ReadonlyArray<number>;
 }
 interface BoundData {
   baseline: Float64Array;
@@ -90,6 +92,12 @@ export function bindRegionMasks(vertices: ArrayLike<number>, input: RegionInput,
     const dx = vertices[i * 3] - pivot[0], dy = vertices[i * 3 + 1] - pivot[1], dz = vertices[i * 3 + 2] - pivot[2];
     if (Math.sqrt(dx * dx + dy * dy + dz * dz) <= 1e-10 && w.tip[i]) throw invalid('tip mask must keep subnasale pivot fixed');
   }
+  const fixedInput = input.widthFixedVertices ?? [];
+  if (fixedInput instanceof Float32Array || fixedInput instanceof Float64Array) throw invalid('width_fixed_vertices must be integer indices');
+  const fixed = Object.freeze(Array.from(fixedInput));
+  if (!fixed.every(i => Number.isInteger(i) && i >= 0 && i < n)) throw invalid('width_fixed_vertices must be integer in-range indices');
+  const fixedSet = new Set(fixed);
+  if (fixedSet.size !== fixed.length) throw invalid('width_fixed_vertices must be unique');
   let pairs: ReadonlyArray<readonly [number, number]> | null = null;
   if (input.widthPairs != null) {
     const seen = new Set<number>();
@@ -97,6 +105,7 @@ export function bindRegionMasks(vertices: ArrayLike<number>, input: RegionInput,
       if (pair instanceof Float32Array || pair instanceof Float64Array || pair.length !== 2 || !pair.every(Number.isInteger)) throw invalid('width_pairs must be an integer (K,2) array');
       for (const index of pair) {
         if (index < 0 || index >= n) throw invalid('width pair index out of range');
+        if (fixedSet.has(index)) throw invalid('width-fixed vertices cannot also be paired');
         if (seen.has(index)) throw invalid('width pairs must be one-to-one');
         seen.add(index);
       }
@@ -104,7 +113,7 @@ export function bindRegionMasks(vertices: ArrayLike<number>, input: RegionInput,
       return Object.freeze([pair[0], pair[1]]) as readonly [number, number];
     }));
     for (const influence of [w.tip, w.bridge, Float64Array.from(x, (_, i) => w.alar_left[i] + w.alar_right[i])]) {
-      for (let i = 0; i < n; i++) if (influence[i] > 0 && x[i] !== 0 && !seen.has(i)) throw invalid('width pairs do not cover active lateral vertices');
+      for (let i = 0; i < n; i++) if (influence[i] > 0 && x[i] !== 0 && !seen.has(i) && !fixedSet.has(i)) throw invalid('width pairs do not cover active lateral vertices');
       for (const [left, right] of pairs) if (Math.abs(influence[left] - influence[right]) > 1e-12) throw invalid('paired width weights must agree');
     }
   }
@@ -112,7 +121,7 @@ export function bindRegionMasks(vertices: ArrayLike<number>, input: RegionInput,
     count: n,
     get weights() { return Object.fromEntries(MASK_NAMES.map((name) => [name, w[name].slice()])) as Record<MaskName, Float64Array>; },
     pivot: Object.freeze([pivot[0], pivot[1], pivot[2]]) as readonly [number, number, number],
-    centerlineX: cx, widthPairs: pairs, widthSymmetryVerified: pairs !== null,
+    centerlineX: cx, widthFixedVertices: fixed, widthPairs: pairs, widthSymmetryVerified: pairs !== null,
   });
   bindings.set(masks, { baseline: Float64Array.from(vertices), faces: Uint32Array.from(faces), sourceFaces: faces, weights: w });
   return masks;

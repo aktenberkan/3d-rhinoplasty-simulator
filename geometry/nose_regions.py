@@ -52,6 +52,7 @@ class RegionMasks(Mapping):
         vertex_order_hash,
         topology_id,
         width_pairs=None,
+        width_fixed_vertices=None,
     ):
         v, f = mesh_arrays(vertices, faces)
         self.vertex_order_hash, self.topology_id = mesh_identity(v, f)
@@ -84,6 +85,19 @@ class RegionMasks(Mapping):
         if np.any(self["tip"][at_pivot]):
             raise ValueError("tip mask must keep subnasale pivot fixed")
 
+        fixed = np.asarray([] if width_fixed_vertices is None else width_fixed_vertices)
+        if fixed.ndim == 1 and fixed.size == 0:
+            fixed = np.empty(0, dtype=np.int64)
+        if (
+            fixed.ndim != 1
+            or fixed.dtype.kind not in "iu"
+            or (fixed.size and (fixed.min() < 0 or fixed.max() >= len(v)))
+        ):
+            raise ValueError("width_fixed_vertices must be an integer (K,) index array")
+        if len(np.unique(fixed)) != len(fixed):
+            raise ValueError("width_fixed_vertices must be unique")
+        self.width_fixed_vertices = np.array(fixed, dtype=np.int64, copy=True)
+        self.width_fixed_vertices.flags.writeable = False
         self.width_pairs = None
         self.width_symmetry_verified = False
         if width_pairs is not None:
@@ -97,8 +111,11 @@ class RegionMasks(Mapping):
             left, right = pairs[:, 0], pairs[:, 1]
             if np.any(x[left] <= 0) or np.any(x[right] >= 0):
                 raise ValueError("width pairs must be declared +X/-X correspondences")
+            if np.intersect1d(pairs.ravel(), self.width_fixed_vertices).size:
+                raise ValueError("width-fixed vertices cannot also be paired")
             covered = np.zeros(len(v), dtype=bool)
             covered[pairs.ravel()] = True
+            covered[self.width_fixed_vertices] = True
             for influence in (self["tip"], self["bridge"], self["alar_left"] + self["alar_right"]):
                 if np.any((influence > 0) & (x != 0) & ~covered):
                     raise ValueError("width pairs do not cover active lateral vertices")

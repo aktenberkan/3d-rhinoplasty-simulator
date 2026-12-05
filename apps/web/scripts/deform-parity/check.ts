@@ -57,7 +57,7 @@ for (const g of fx.geometries) {
       let out: ReturnType<typeof applyNoseModificationsWithReport> | undefined;
       let thrown: unknown;
       try {
-        let masks = bindRegionMasks(base, { weights, pivot, centerlineX: g.centerline_x, widthPairs: pairs } as RegionInput, faces);
+        let masks = bindRegionMasks(base, { weights, pivot, centerlineX: g.centerline_x, widthPairs: pairs, widthFixedVertices: g.width_fixed_vertices } as RegionInput, faces);
         if (c.mode === 'changed_baseline') base[2] += .01;
         if (c.mode === 'changed_topology') {
           const a = faces.slice(0, 3); faces.set(faces.subarray(3, 6), 0); faces.set(a, 3);

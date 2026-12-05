@@ -322,3 +322,52 @@ photo binding, untouched-view omission, coordinate scaling, edit-invalidated app
 and zero JS errors. No new private model/photo/annotation/mesh files were committed.
 Berkan review, real five-view/likeness and six-tool/scale acceptance, texture seam QA,
 real API-ready flow and RTX 5070 end-to-end timing are still open.
+
+
+## Curved-midline ROI candidate compilation and six-tool engineering QA
+
+FLAME template midline vertices are not all exactly X=0. Added optional
+`width_fixed_vertices` throughout Python binding, final UV expansion, API JSON and
+TypeScript binding so width tools preserve baseline asymmetry. Existing inputs without
+this field retain their behavior. Explicit fixed anchors cannot overlap pairs; invalid,
+duplicate, floating or nested indices are rejected. API six-tool readiness now checks
+actual paired lateral influence, preventing an all-fixed mask from advertising a tool.
+Candidate ROI documents with `production_allowed=false` are rejected even if their
+review status alone is changed.
+
+New `ai/flame2023/region_compiler.py` and private-output CLI compile geometric candidates
+from separately stored surface picks and geodesic weights. Nearest-self reflection is
+only a midline hypothesis; Hungarian reflected assignment supplies lateral candidates.
+All **540** faces incident to the resulting active support have winding-reversed mirror
+counterparts. This local combinatorial check is not full-head symmetry or anatomical
+correspondence approval. Smooth axis/lateral gates separate tip, bridge and alar support;
+pairwise weights agree while original coordinates remain untouched. Result supports:
+hump125, tip95, bridge48, left/right alar31 each. Actual indices/coordinates/arrays remain
+private. Every emitted candidate is `unverified`, reviewer null, production false.
+
+Private `/tmp/flame2023-private/nose-review/tools-v2/index.html` contains compiled ROI,
+baseline and all six tool contact sheets (front, right/left45, right/left profile,
+underside). The official template GLB is exported/reloaded before binding. All six
+positive test edits have nonzero influence, exact UV seam coincidence, unchanged
+outside-support vertices and deterministic baseline replay. At these tested values,
+zero inverted/collapsed faces and invalid vertex normals. Width edits preserve fixed
+midline X and give equal opposite paired displacements within float32 tolerance.
+This uses **test-only engineering scale** and small values (nominal1; rotation2°), not
+calibrated mm, full-range acceptance or a person-conditioned reconstruction. No API
+ready result was emitted. No self-intersection measurement or RTX timing is claimed.
+
+Validation: actual-model Python suite **226 passed, 2 skipped** (unavailable legacy
+FaceVerse weights and optional selfie segmentation asset), one expected width safety
+warning. Synthetic Python/TypeScript parity **352/352**, maximum position difference
+2.78e-17. Frontend production build passed (existing bundle-size warning). Local Chrome
+158 test exported 31 synthetic GLBs and passed null-scale, rotation, reset/undo,
+comparison/export, model-switch/stale-mask and four API failure scenarios. Chrome
+synthetic throughput remains distinct from FLAME reconstruction timing. New tests
+cover asymmetric anchors, UV expansion, malformed anchors, local oriented topology,
+disjoint ROI, mandatory human review and all-fixed API rejection.
+
+The original anatomical six-point panel remains
+`/tmp/flame2023-private/nose-review/surface_picker.html`; Berkan's approval is pending.
+Production review, real five-view person fitting, likeness/texture acceptance, absolute
+scale and C's RTX5070 cold/warm upload-to-editable measurement remain open. The feature
+branch is not ready to merge as a completed MVP.

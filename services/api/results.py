@@ -92,6 +92,7 @@ def validate_result(result, job_id, store):
             vertex_order_hash=regions["vertex_order_hash"],
             topology_id=regions["topology_id"],
             width_pairs=regions.get("width_pairs"),
+            width_fixed_vertices=regions.get("width_fixed_vertices"),
         )
         if not masks.width_symmetry_verified:
             raise ValueError("width correspondence required before advertising six tools")
@@ -99,7 +100,8 @@ def validate_result(result, job_id, store):
             if not np.any(masks[name] > 0):
                 raise ValueError("empty tool mask cannot be advertised as editable")
         # Each width tool needs some lateral influence, not only an immovable centerline.
-        lateral = mesh.vertices[:, 0] != masks.centerline_x
+        lateral = np.zeros(len(mesh.vertices), dtype=bool)
+        lateral[masks.width_pairs.ravel()] = True
         for name in ("tip", "bridge", "alar_left", "alar_right"):
             if not np.any(masks[name][lateral] > 0):
                 raise ValueError("width tool has no lateral influence")
