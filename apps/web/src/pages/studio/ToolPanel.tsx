@@ -252,11 +252,15 @@ export function ToolPanel({
         </h3>
         <span className="editor-head-chips">
           {nearCount > 0 && (
-            <span className="anatomy-badge warn" title="Önerilen aralığın dışına çıkan araç sayısı">
-              <TriangleAlert aria-hidden /> {nearCount} sınırda
+            <span className="anatomy-badge warn" title={`${nearCount} araç önerilen aralığın dışında`}>
+              <TriangleAlert aria-hidden /> {nearCount}
+              <span className="chip-word"> sınırda</span>
             </span>
           )}
-          <span className="active-mod-count">{modified} Değişiklik</span>
+          <span className="active-mod-count" title={`${modified} değişiklik`}>
+            {modified}
+            <span className="chip-word"> Değişiklik</span>
+          </span>
         </span>
       </div>
 

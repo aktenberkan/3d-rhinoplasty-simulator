@@ -542,7 +542,7 @@
 
 .next-screen-btn.visible { display: flex; }
 
-@media (max-width: 1140px) {
+@media (max-width: 1023px) {
   .upload-layout { grid-template-columns: minmax(0, 1fr); }
   .summary-card { position: static; }
 }
@@ -617,7 +617,7 @@
   text-align: left;
 }
 
-@media (min-width: 1141px) {
+@media (min-width: 1024px) {
   .main:has(> .upload-page:not([hidden])) { height: 100vh; min-height: 600px; padding-bottom: 20px; }
   .upload-page:not([hidden]) { flex: 1; min-height: 0; display: flex; flex-direction: column; }
   .upload-page .page-heading { margin: 14px 0 14px; flex: none; }
@@ -642,7 +642,7 @@
 }
 
 /* Shorter desktop windows: the subtitle repeats the drop area's text, so it goes; rows get tighter. */
-@media (min-width: 1141px) and (max-height: 900px) {
+@media (min-width: 1024px) and (max-height: 900px) {
   .upload-page .subtitle { display: none; }
   .upload-page .page-heading { margin: 10px 0 12px; align-items: center; }
   .summary-card { padding: 14px 16px; }
@@ -657,7 +657,7 @@
   .consent-label { margin: 10px 0; padding: 8px 10px; }
   .drop-card { padding: 14px; }
 }
-@media (min-width: 1141px) and (max-height: 760px) {
+@media (min-width: 1024px) and (max-height: 760px) {
   .summary-header { padding-bottom: 8px; }
   .attachment-group-label { margin: 8px 0 5px; }
   .consent-label { margin: 8px 0; }
@@ -670,4 +670,20 @@
   .drop-card, .summary-card { padding: 14px; }
   .att-tools { flex-wrap: wrap; }
   .att-row.slot .att-thumb { width: 36px; height: 36px; }
+}
+
+/* Small laptops (1024–1140 px): keep two columns with a narrower inputs card. */
+@media (min-width: 1024px) and (max-width: 1140px) {
+  .upload-layout { grid-template-columns: minmax(0, 1fr) 320px; gap: 16px; }
+}
+
+/* 1024–1080 px: the heading stays one row (title left, demo buttons right) instead of stacking. */
+@media (min-width: 1024px) and (max-width: 1080px) {
+  .upload-page .page-heading { flex-direction: row; align-items: center; }
+  .upload-page .heading-actions { flex-wrap: nowrap; flex-shrink: 0; }
+  .upload-page .heading-actions .ghost-btn { white-space: nowrap; }
+}
+@media (min-width: 1024px) and (max-height: 700px) {
+  .upload-page .page-heading .eyebrow { display: none; }
+  .att-pick, .att-move { height: 22px; }
 }

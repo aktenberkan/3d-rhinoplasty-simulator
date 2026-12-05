@@ -993,3 +993,26 @@ button.slider-val-badge:disabled { cursor: not-allowed; }
   .hud-seg .vm-label { display: none; }
   .hud-seg .view-mode-btn { padding: 0 8px; }
 }
+
+/* Desktop: the studio fills the window exactly (no page scroll); the panels scroll inside if needed. */
+@media screen and (min-width: 821px) {
+  .main:has(> .studio-workspace) { height: 100vh; min-height: 0; padding-bottom: 18px; }
+  .main:has(> .studio-workspace) .studio-workspace { flex: 1; height: auto; min-height: 0; }
+}
+
+/* Narrow editor panel (icon sidebar, 300 px panel): the title stays on one line and the slider
+   names get the room; the chips show only their numbers and the reference view is not shown. */
+@media (min-width: 821px) and (max-width: 1080px) {
+  .editor-head h3 { white-space: nowrap; }
+  .editor-head-chips .chip-word { display: none; }
+  .slider-ref-cam { display: none; }
+}
+@media (min-width: 821px) and (max-width: 1080px) and (max-height: 860px) {
+  .change-caption { display: none; }
+}
+/* The limit chip shows the warning icon and the count; the word is in its tooltip. */
+.anatomy-badge.warn .chip-word { display: none; }
+.editor-head h3 { white-space: nowrap; }
+@media (min-width: 821px) and (max-width: 1080px) and (max-height: 720px) {
+  .slider-limits { display: none; }
+}
