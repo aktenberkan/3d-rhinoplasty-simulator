@@ -118,6 +118,7 @@ function ToolSlider({ tool, onActivate, onSelect, blocked }: {
             max={tool.max}
             step={tool.step}
             value={v}
+            aria-valuetext={formatValue(tool, v)}
             disabled={!!blocked}
             title={blocked ?? undefined}
             onPointerDown={begin}
@@ -250,11 +251,11 @@ export function ToolPanel({
       </div>
 
       <div className="tool-tabs">
-        <button className={'tab-btn' + (tab === 'core' ? ' active' : '')} onClick={() => setTab('core')}>
+        <button className={'tab-btn' + (tab === 'core' ? ' active' : '')} aria-pressed={tab === 'core'} onClick={() => setTab('core')}>
           6 Temel Araç
           {modifiedIn(CORE_KEYS) > 0 && <span className="tab-count">{modifiedIn(CORE_KEYS)}</span>}
         </button>
-        <button className={'tab-btn' + (tab === 'bonus' ? ' active' : '')} onClick={() => setTab('bonus')}>
+        <button className={'tab-btn' + (tab === 'bonus' ? ' active' : '')} aria-pressed={tab === 'bonus'} onClick={() => setTab('bonus')}>
           6 Ek Araç (Bonus)
           {modifiedIn(BONUS_KEYS) > 0 && <span className="tab-count">{modifiedIn(BONUS_KEYS)}</span>}
         </button>

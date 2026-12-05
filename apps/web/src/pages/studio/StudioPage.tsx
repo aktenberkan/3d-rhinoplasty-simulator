@@ -60,10 +60,10 @@ export function StudioPage({ edit }: { edit: EditedModel }) {
             </div>
             <div className="viewer-header-right">
               <div className="view-mode-seg">
-                <button className={'view-mode-btn' + (!split ? ' active' : '')} onClick={() => setSplit(false)}>
+                <button className={'view-mode-btn' + (!split ? ' active' : '')} aria-pressed={!split} onClick={() => setSplit(false)}>
                   <Square aria-hidden /> Tek Görünüm
                 </button>
-                <button className={'view-mode-btn' + (split ? ' active' : '')} onClick={() => setSplit(true)}>
+                <button className={'view-mode-btn' + (split ? ' active' : '')} aria-pressed={split} onClick={() => setSplit(true)}>
                   <Columns2 aria-hidden /> Öncesi / Sonrası
                 </button>
               </div>
@@ -114,20 +114,21 @@ export function StudioPage({ edit }: { edit: EditedModel }) {
                       ['wire', 'Tel Kafes', Grid3x3],
                     ] as const
                   ).map(([key, label, Icon]) => (
-                    <button key={key} className={'view-mode-btn' + (shading === key ? ' active' : '')} onClick={() => setShading(key)}>
+                    <button key={key} className={'view-mode-btn' + (shading === key ? ' active' : '')} aria-pressed={shading === key} onClick={() => setShading(key)}>
                       <Icon aria-hidden /> {label}
                     </button>
                   ))}
                 </div>
-              <button className="hud-icon-btn" title="Yakınlaştır" onClick={() => doZoom(0.85)}>
+              <button className="hud-icon-btn" title="Yakınlaştır" aria-label="Yakınlaştır" onClick={() => doZoom(0.85)}>
                 <Plus aria-hidden />
               </button>
-              <button className="hud-icon-btn" title="Uzaklaştır" onClick={() => doZoom(1.18)}>
+              <button className="hud-icon-btn" title="Uzaklaştır" aria-label="Uzaklaştır" onClick={() => doZoom(1.18)}>
                 <Minus aria-hidden />
               </button>
               <button
                 className="hud-icon-btn"
                 title="Kamerayı Ortala"
+                aria-label="Kamerayı ortala"
                 onClick={() => {
                   doZoom(0);
                   goCamera('front', false);
@@ -168,6 +169,8 @@ export function StudioPage({ edit }: { edit: EditedModel }) {
                 <button
                   key={p.key}
                   className={'cam-btn' + (camera.value === p.key ? ' active' : '')}
+                  aria-pressed={camera.value === p.key}
+                  title={p.label}
                   onClick={() => goCamera(p.key, false)}
                 >
                   {p.short}

@@ -871,7 +871,7 @@ input[type="range"] {
   font-size: 12px;
   cursor: help;
 }
-.info-dot:hover, .info-dot:focus-visible { color: var(--primary); outline: none; background: var(--primary-light); }
+.info-dot:hover, .info-dot:focus-visible { color: var(--primary); background: var(--primary-light); }
 .change-caption .caption-muted { color: var(--muted); }
 
 /* Top bar and viewer header: one line at common laptop widths. */
@@ -933,3 +933,8 @@ button.slider-val-badge:disabled { cursor: not-allowed; }
   font-size: 10px;
   vertical-align: 1px;
 }
+
+/* Readability: the smallest studio texts one step larger (colours unchanged). */
+.slider-limit { font-size: 10.5px; }
+.slider-ref-cam { font-size: 10.5px; }
+.slider-blocked, .slider-warn, .bridge-note, .demo-pill, .anatomy-badge { font-size: 11px; }
