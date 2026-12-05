@@ -11,8 +11,9 @@ from dataclasses import asdict
 
 import torch
 
-from .cameras import project
+from .cameras import initialize_weak_camera, project
 from .config import FitConfig
+from .geometry_constraints import IdentityOrientationConstraint
 from .losses import nme, robust_loss
 from .parameters import SubjectParameters
 
@@ -43,9 +44,7 @@ def fit(model, mapping, targets, visible, normalizer, *, yaw_degrees=None, confi
             p.pose[:, 0, 1] = torch.as_tensor(yaw_degrees, device=targets.device) * torch.pi / 180
         points = mapping(model(p.identity, p.expression, p.pose))[..., :2] * targets.new_tensor([1, -1])
         for v in range(len(targets)):
-            keep = visible[v] > 0
-            p.log_scale[v] = torch.log((targets[v, keep].std() / points[v, keep].std()).clamp_min(1e-6))
-            p.translation[v] = targets[v, keep].mean(0) - p.log_scale[v].exp() * points[v, keep].mean(0)
+            p.log_scale[v], p.translation[v] = initialize_weak_camera(points[v], targets[v], visible[v])
     initial_scale = p.log_scale.detach().clone()
     initial_pose = p.pose.detach().clone()
 
@@ -58,6 +57,8 @@ def fit(model, mapping, targets, visible, normalizer, *, yaw_degrees=None, confi
         raise ValueError("reviewed face anchors and nasal correspondences required")
     if ((visible[:, face] > 0).sum(1) < 3).any():
         raise ValueError("insufficient_visible_whole_face_anchors")
+    geometry = IdentityOrientationConstraint(model, config.geometry_min_ratio)
+    constrained_steps = 0
     history = []
     rollback = False
     checkpoint = None
@@ -92,20 +93,34 @@ def fit(model, mapping, targets, visible, normalizer, *, yaw_degrees=None, confi
                 + config.pose_prior * (p.pose - initial_pose).square().mean()
                 + config.camera_prior * (p.log_scale - initial_scale).square().mean()
             )
+            loss = loss + config.geometry_barrier_weight * geometry.barrier(p.identity)
             if not torch.isfinite(loss):
                 raise ValueError("nonfinite_fit_loss")
             loss.backward()
             if any(v.grad is not None and not torch.isfinite(v.grad).all() for v in p.parameters()):
                 raise ValueError("nonfinite_fit_gradient")
+            previous_identity = p.identity.detach().clone()
             optimizer.step()
             with torch.no_grad():
                 p.identity.clamp_(-config.coefficient_bound, config.coefficient_bound)
+                safe_identity, fraction = geometry.constrain(
+                    previous_identity, p.identity, config.geometry_backtracking_steps
+                )
+                p.identity.copy_(safe_identity)
+                constrained_steps += fraction < 1.0
                 p.expression.clamp_(-config.coefficient_bound, config.coefficient_bound)
                 p.pose.clamp_(-torch.pi, torch.pi)
                 p.log_scale.copy_(
                     torch.maximum(torch.minimum(p.log_scale, initial_scale + 0.7), initial_scale - 0.7)
                 )
-            history.append(dict(stage=stage, iteration=iteration, loss=float(loss.detach())))
+            history.append(
+                dict(
+                    stage=stage,
+                    iteration=iteration,
+                    loss=float(loss.detach()),
+                    identity_step_fraction=fraction,
+                )
+            )
         if stage == "nose":
             after = nme(predictions()[:, face], targets[:, face], visible[:, face], normalizer).mean().item()
             if after > baseline_face + config.face_nme_budget:
@@ -122,7 +137,14 @@ def fit(model, mapping, targets, visible, normalizer, *, yaw_degrees=None, confi
             face_nme=nme(pred[:, face], targets[:, face], visible[:, face], normalizer).tolist(),
             nose_nme=nme(pred[:, nose], targets[:, nose], visible[:, nose], normalizer).tolist(),
             shape_norm=float(p.identity.norm()),
+            geometry_guard=dict(
+                minimum_projected_area_ratio=float(geometry.ratios(p.identity).min()),
+                required_ratio=config.geometry_min_ratio,
+                constrained_steps=constrained_steps,
+                method="identity_basis_barrier_and_backtracking",
+            ),
             mm_to_world=None,
+            camera_initializer="centered_positive_isotropic_least_squares_v2",
             convergence="fixed_budget_not_certified",
             reference_kind="2d_reprojection",
         )
@@ -141,9 +163,10 @@ def score_holdout(
     def measured(mask):
         counts = (visible[:, mask] > 0).sum(-1).cpu().tolist()
         values = nme(predicted[:, mask], target[:, mask], visible[:, mask], normalizer).tolist()
-        return [value if count else None for value, count in zip(values, counts)]
+        return [value if count >= 3 else None for value, count in zip(values, counts)]
 
     return dict(
+        minimum_visible_points_per_metric=3,
         face_nme=measured(~nose),
         nose_nme=measured(nose),
         face_visible_counts=(visible[:, ~nose] > 0).sum(-1).cpu().tolist(),

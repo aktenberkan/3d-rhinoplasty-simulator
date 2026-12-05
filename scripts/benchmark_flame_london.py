@@ -22,13 +22,14 @@ import torch
 from PIL import Image, ImageDraw
 
 from ai.flame2023.asset_loader import load_asset
-from ai.flame2023.cameras import project
+from ai.flame2023.cameras import initialize_weak_camera, project
 from ai.flame2023.config import FitConfig
 from ai.flame2023.detection import load_rgb
 from ai.flame2023.fitting import fit, score_holdout
 from ai.flame2023.landmarks import SurfaceLandmarks
 from ai.flame2023.mesh_export import export_checked
 from ai.flame2023.model import FlameModel
+from ai.flame2023.observations import manual_observation
 from ai.flame2023.parameters import choose_device
 from ai.flame2023.provenance import code_provenance, runtime_provenance
 from ai.flame2023.texture_projection import bake, triangle_atlas
@@ -37,21 +38,29 @@ from ai.flame2023.visibility import normals, rasterize, render_mesh
 from scripts.inspect_london_face_set import private_output, verify_manifest_archive
 
 
-def visibility_and_camera(model, mapping, observation, shape):
+def visibility_and_camera(model, mapping, observation, shape, manual=None):
     device = model.v_template.device
     pose = torch.zeros(1, len(model.parents), 3, device=device)
-    pose[0, 0, 1] = np.deg2rad(observation["yaw_deg"])
+    pose[0, 0, 1] = np.deg2rad(manual["yaw_deg"] if manual is not None else observation["yaw_deg"])
     expression = torch.zeros(1, model.expression_components, device=device)
     with torch.no_grad():
         vertices = model(torch.zeros(model.identity_components, device=device), expression, pose)
         points = mapping(vertices)
-    xy = np.asarray(observation["landmarks"])[:, :2] / shape[1]
-    selected = xy[mapping.detector_indices]
+    if manual is None:
+        xy = np.asarray(observation["landmarks"])[:, :2] / shape[1]
+        selected = xy[mapping.detector_indices]
+        alignment = np.ones(len(selected), dtype=bool)
+    else:
+        selected = manual["target"]
+        alignment = manual["visible"] > 0
     # Fixed detector bbox/mapped-template alignment only, no holdout optimization.
     # Same nuisance initialization for all candidates; camera error is confounded with geometry.
     template = points[0, :, :2].cpu().numpy() * [1, -1]
-    scale = float(np.std(selected) / max(np.std(template), 1e-8))
-    translation = selected.mean(0) - template.mean(0) * scale
+    log_s, offset = initialize_weak_camera(
+        torch.tensor(template), torch.tensor(selected), torch.tensor(alignment.astype(float))
+    )
+    scale = float(log_s.exp())
+    translation = offset.numpy()
     logscale = torch.tensor([np.log(scale)], device=device, dtype=torch.float32)
     trans = torch.tensor(translation[None], device=device, dtype=torch.float32)
     with torch.no_grad():
@@ -75,8 +84,15 @@ def visibility_and_camera(model, mapping, observation, shape):
     triangles = mapping.triangles
     point_normals = (n[triangles] * mapping.barycentric[:, :, None]).sum(1)
     visible &= point_normals[:, 2] > 0.05
-    iod = np.linalg.norm(xy[33] - xy[263])
+    if manual is None:
+        iod = float(np.linalg.norm(xy[33] - xy[263]))
+    else:
+        # Human visibility is explicit; never re-enable a hidden landmark from model inference.
+        visible = manual["visible"].astype(bool)
+        iod = manual["normalizer"]
     return dict(
+        source=manual["source"] if manual is not None else "mediapipe_2d",
+        review_status=manual["review_status"] if manual is not None else "unreviewed_detector",
         target=selected,
         visible=visible.astype(float),
         normalizer=iod,
@@ -102,6 +118,15 @@ def main():
         "--held-out", default="left_45", choices=("left_45", "right_45", "left_profile", "right_profile")
     )
     parser.add_argument("--texture", action="store_true")
+    parser.add_argument(
+        "--manual-annotations", help="Private directory of hash-bound subject.nose-2d.v2.json files"
+    )
+    parser.add_argument("--normalizer", choices=("per_view_iod", "front_iod"), default="per_view_iod")
+    parser.add_argument(
+        "--fit-profiles",
+        action="store_true",
+        help="Add a D profile candidate and use accepted profiles in separate full-view output",
+    )
     args = parser.parse_args()
     if args.limit < 1 or args.steps < 4:
         raise ValueError("positive subject limit and at least four fitting steps required")
@@ -155,6 +180,8 @@ def main():
                     runtime=runtime,
                     model_load_seconds=model_load_seconds,
                     holdout_role=args.held_out,
+                    normalizer_policy=args.normalizer,
+                    camera_initializer="centered_positive_isotropic_least_squares_v2",
                     peak_vram_mb=torch.cuda.max_memory_allocated() / 2**20 if device == "cuda" else None,
                     asset=asset,
                     heldout_policy=f"{args.held_out} excluded; nuisance fixed from detector/template before fitting; no holdout optimizer gradients",
@@ -174,6 +201,11 @@ def main():
             subject_dir = out / subject
             subject_dir.mkdir(exist_ok=True, mode=0o700)
             rows = [r for r in manifest["files"] if r["subject_id"] == subject]
+            manual_document = None
+            if args.manual_annotations:
+                manual_path = Path(args.manual_annotations) / (subject + ".nose-2d.v2.json")
+                if manual_path.is_file():
+                    manual_document = json.loads(manual_path.read_text())
             observations = {}
             photos = {}
             cameras = {}
@@ -181,12 +213,38 @@ def main():
                 observation = json.loads(
                     (Path(args.observations) / f"{subject}_{row['view']}.json").read_text()
                 )
-                if not observation["valid"] or observation.get("problems"):
+                has_manual = manual_document is not None and row["view"] in manual_document.get("views", {})
+                if not has_manual and (not observation["valid"] or observation.get("problems")):
                     continue
                 photo = load_rgb(io.BytesIO(archive.read(row["zip_member"])))
-                observations[row["view"]] = observation
+                manual = (
+                    manual_observation(
+                        manual_document, row, mapping, photo.shape, allow_unverified=args.allow_unverified
+                    )
+                    if has_manual
+                    else None
+                )
+                observations[row["view"]] = (
+                    dict(observation, yaw_deg=manual["yaw_deg"]) if manual else observation
+                )
                 photos[row["view"]] = photo
-                cameras[row["view"]] = visibility_and_camera(model, mapping, observation, photo.shape)
+                cameras[row["view"]] = visibility_and_camera(
+                    model, mapping, observation, photo.shape, manual=manual
+                )
+            if args.normalizer == "front_iod" and "front" in cameras:
+                front_iod = cameras["front"]["normalizer"]
+                if front_iod is None or not np.isfinite(front_iod) or front_iod <= 0:
+                    raise ValueError("visible front outer-eye normalizer required")
+                for camera in cameras.values():
+                    camera["normalizer"] = front_iod
+            # With per-view IOD, an occluded manual eye pair has no denominator, not zero error.
+            cameras = {
+                role: camera
+                for role, camera in cameras.items()
+                if camera["normalizer"] is not None
+                and np.isfinite(camera["normalizer"])
+                and camera["normalizer"] > 0
+            }
             required = {"front", "right_45", "left_45", args.held_out}
             if not required <= cameras.keys():
                 failures.append(
@@ -199,14 +257,42 @@ def main():
                 persist_report()
                 continue
             fit_roles = [role for role in ("front", "right_45", "left_45") if role != args.held_out]
+            fit_eligible = {
+                role
+                for role, camera in cameras.items()
+                if np.count_nonzero(camera["visible"]) >= 4
+                and np.count_nonzero(camera["visible"][~mapping.nose]) >= 3
+            }
+            needed_fit = set(["front"] + fit_roles)
+            if args.texture:
+                needed_fit.update(("front", "right_45", "left_45"))
+            if not needed_fit <= fit_eligible:
+                failures.append(
+                    dict(
+                        subject_id=subject,
+                        reason="insufficient_visible_training_anchors",
+                        missing=sorted(needed_fit - fit_eligible),
+                    )
+                )
+                persist_report()
+                continue
+            skipped_profile_geometry = {
+                role: "insufficient_visible_face_anchors"
+                for role in ("right_profile", "left_profile")
+                if role in cameras and role not in fit_eligible
+            }
             hold = cameras[args.held_out]
             records = {}
             render_tiles = []
-            for name, roles, nose in [
-                ("A", ["front"], False),
-                ("B", fit_roles, False),
-                ("C", fit_roles, True),
-            ]:
+            candidates = [("A", ["front"], False), ("B", fit_roles, False), ("C", fit_roles, True)]
+            profile_fit_roles = fit_roles + [
+                role
+                for role in ("right_profile", "left_profile")
+                if role in fit_eligible and role != args.held_out
+            ]
+            if args.fit_profiles and profile_fit_roles != fit_roles:
+                candidates.append(("D_profiles", profile_fit_roles, True))
+            for name, roles, nose in candidates:
                 alignment = args.steps // 4
                 nose_steps = args.steps // 4 if nose else 0
                 cfg = FitConfig(
@@ -252,8 +338,9 @@ def main():
                         .cpu()
                         .numpy()
                     )
-                overlay_sheet = Image.new("RGB", (450 * 3, 450))
-                for view_index, view_role in enumerate(("front", "right_45", "left_45")):
+                qa_roles = tuple(dict.fromkeys(("front", "right_45", "left_45", args.held_out)))
+                overlay_sheet = Image.new("RGB", (450 * len(qa_roles), 450))
+                for view_index, view_role in enumerate(qa_roles):
                     if view_role in roles:
                         fit_index = roles.index(view_role)
                         expression = params.expression[fit_index : fit_index + 1]
@@ -297,6 +384,10 @@ def main():
                 overlay_sheet.save(subject_dir / (name + "_reprojection.unverified.png"))
                 records[name] = dict(
                     fit_views=roles,
+                    observation_sources={role: cameras[role]["source"] for role in roles + [args.held_out]},
+                    observation_review={
+                        role: cameras[role]["review_status"] for role in roles + [args.held_out]
+                    },
                     held_out=args.held_out,
                     fit_report=report,
                     holdout=scores,
@@ -307,8 +398,9 @@ def main():
                         [r["vertex_index"] for r in document["points"][:6]]
                     ].tolist(),
                     config=asdict(cfg),
-                    metrics_status="unverified_mapping_diagnostic"
+                    metrics_status="unverified_mapping_or_observations_diagnostic"
                     if mapping.experimental_unverified
+                    or any(cameras[role]["review_status"] != "approved" for role in roles + [args.held_out])
                     else "reviewed_2d_only",
                 )
                 np.savez(
@@ -321,13 +413,15 @@ def main():
                     ImageDraw.Draw(tile).text((6, 6), f"{name} {yaw} | unverified diagnostic", fill="white")
                     render_tiles.append(tile)
                 print(subject, name, "seconds", round(elapsed, 2), "holdout", scores, flush=True)
-            sheet = Image.new("RGB", (320 * 5, 320 * 3))
+            sheet = Image.new("RGB", (320 * 5, 320 * len(candidates)))
             for i, tile in enumerate(render_tiles):
                 sheet.paste(tile, ((i % 5) * 320, (i // 5) * 320))
             sheet.save(subject_dir / "ABC_geometry.unverified.png")
             # Separately refit C using all required views for a private textured demonstration.
             if args.texture:
                 roles = ["front", "right_45", "left_45"]
+                if args.fit_profiles:
+                    roles += [role for role in ("right_profile", "left_profile") if role in fit_eligible]
                 cfg = FitConfig(
                     alignment_steps=args.steps // 4, shape_steps=args.steps // 2, nose_steps=args.steps // 4
                 )
@@ -388,7 +482,17 @@ def main():
                     review_status="unverified",
                     production_allowed=False,
                 )
-            results.append(dict(subject_id=subject, split="development", candidates=records))
+            results.append(
+                dict(
+                    subject_id=subject,
+                    split="development",
+                    candidates=records,
+                    skipped_profile_geometry=skipped_profile_geometry,
+                    normalizer_values={role: float(camera["normalizer"]) for role, camera in cameras.items()},
+                    normalizer_units="original_pixels_divided_by_image_width",
+                    yaw_priors_deg={role: observations[role]["yaw_deg"] for role in cameras},
+                )
+            )
             persist_report()
     persist_report()
     print("report", out / "report.json", flush=True)

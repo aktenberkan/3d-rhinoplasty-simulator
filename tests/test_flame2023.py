@@ -320,3 +320,139 @@ def test_alignment_only_cannot_be_advertised_as_identity_fitting(fixture_model):
             config=FitConfig(alignment_steps=10, shape_steps=0, nose_steps=0),
             nose_aware=False,
         )
+
+
+def test_unverified_surface_row_cannot_inherit_document_approval(fixture_model):
+    model, _, document = fixture_model
+    document["points"][0]["review_status"] = "unverified"
+    mapping = SurfaceLandmarks(document, model.faces.numpy(), "synthetic", allow_unverified=True)
+    assert mapping.experimental_unverified
+    with pytest.raises(ValueError, match="per_point_landmark_review_required"):
+        SurfaceLandmarks(document, model.faces.numpy(), "synthetic")
+
+
+def test_manual_five_view_observations_feed_one_shared_identity(fixture_model):
+    from ai.flame2023.observations import NOMINAL_YAW, manual_observation
+
+    model, mapping, _ = fixture_model
+    views = list(NOMINAL_YAW)
+    identity = torch.tensor([0.7, -0.4, 0.2])
+    pose = torch.zeros(5, 2, 3)
+    pose[:, 0, 1] = torch.tensor(list(NOMINAL_YAW.values())) * torch.pi / 180
+    target = project(
+        mapping(model(identity, torch.zeros(5, 2), pose)), torch.full((5,), -2.5), torch.full((5, 2), 0.5)
+    ).detach()
+    document = dict(
+        subject_id="synthetic",
+        protocol_version="london-nose-face-2d-v2",
+        review_status="unverified",
+        reviewer=None,
+        views={},
+    )
+    rows = []
+    for index, role in enumerate(views):
+        row = dict(subject_id="synthetic", view=role, image_sha256="a" * 64)
+        rows.append(row)
+        document["views"][role] = dict(
+            image_sha256="a" * 64,
+            width=1000,
+            height=1000,
+            review_status="unverified",
+            face_count=None,
+            points={
+                name: dict(
+                    xy=(target[index, i].numpy() * 1000).tolist(), visible=True, review_status="unverified"
+                )
+                for i, name in enumerate(mapping.names)
+            },
+        )
+    observed = [
+        manual_observation(document, row, mapping, (1000, 1000, 3), allow_unverified=True) for row in rows
+    ]
+    parameters, report = fit(
+        model,
+        mapping,
+        torch.tensor(np.array([o["target"] for o in observed]), dtype=torch.float32),
+        torch.tensor(np.array([o["visible"] for o in observed]), dtype=torch.float32),
+        torch.ones(5),
+        yaw_degrees=list(NOMINAL_YAW.values()),
+        config=FitConfig(alignment_steps=5, shape_steps=30, nose_steps=0),
+        nose_aware=False,
+    )
+    assert parameters.identity.shape == (3,) and parameters.expression.shape == (5, 2)
+    assert parameters.pose.shape == (5, 2, 3) and parameters.translation.shape == (5, 2)
+    assert max(report["face_nme"]) < 0.02
+
+
+def test_camera_scale_is_invariant_to_image_translation():
+    from ai.flame2023.cameras import initialize_weak_camera
+
+    source = torch.tensor([[-1.0, 0.0], [1.0, 0.0], [0.0, 1.0], [0.0, -1.0]], dtype=torch.float64)
+    target = source * 2.3 + torch.tensor([0.4, -0.2], dtype=torch.float64)
+    weights = torch.ones(4, dtype=torch.float64)
+    scale, offset = initialize_weak_camera(source, target, weights)
+    shifted_scale, shifted_offset = initialize_weak_camera(
+        source, target + torch.tensor([13.0, -7.0]), weights
+    )
+    assert torch.allclose(scale.exp(), torch.tensor(2.3, dtype=torch.float64))
+    assert torch.allclose(scale, shifted_scale, atol=1e-12)
+    assert torch.allclose(shifted_offset - offset, torch.tensor([13.0, -7.0], dtype=torch.float64))
+    # A hidden outlier cannot change camera initialization.
+    bad = target.clone()
+    bad[-1] = 10000
+    weights[-1] = 0
+    outlier_scale, _ = initialize_weak_camera(source, bad, weights)
+    assert torch.allclose(outlier_scale, scale, atol=1e-12)
+    with pytest.raises(ValueError, match="degenerate_camera_anchors"):
+        initialize_weak_camera(torch.zeros_like(source), target, torch.ones_like(weights))
+
+
+def test_single_landmark_is_not_a_whole_face_or_nose_metric(fixture_model):
+    model, mapping, _ = fixture_model
+    visible = torch.zeros(1, 12)
+    visible[0, 0] = 1
+    visible[0, 8] = 1
+    result = score_holdout(
+        model,
+        mapping,
+        torch.zeros(3),
+        expression=torch.zeros(1, 2),
+        pose=torch.zeros(1, 2, 3),
+        log_scale=torch.zeros(1),
+        translation=torch.zeros(1, 2),
+        target=torch.zeros(1, 12, 2),
+        visible=visible,
+        normalizer=torch.ones(1),
+    )
+    assert result["face_nme"] == [None] and result["nose_nme"] == [None]
+    assert result["face_visible_counts"] == [1] and result["minimum_visible_points_per_metric"] == 3
+
+
+def test_neutral_identity_fast_path_matches_full_decoder(fixture_model):
+    model, _, _ = fixture_model
+    identity = torch.tensor([0.5, -0.3, 0.1], requires_grad=True)
+    actual = model.neutral_identity(identity)
+    reference = model(identity, torch.zeros(1, 2), torch.zeros(1, 2, 3))[0]
+    assert torch.allclose(actual, reference, atol=1e-6)
+    actual.square().sum().backward()
+    assert torch.isfinite(identity.grad).all()
+
+
+def test_invalid_identity_proposal_backtracks_without_template_fallback(fixture_model):
+    from ai.flame2023.geometry_constraints import IdentityOrientationConstraint
+
+    model, _, _ = fixture_model
+    with torch.no_grad():
+        model.shapedirs.zero_()
+        model.shapedirs[2, :, 0] = 2 * (model.v_template[0] - model.v_template[2])
+    guard = IdentityOrientationConstraint(model, 0.05)
+    previous = torch.zeros(3)
+    proposed = torch.tensor([1.0, 0, 0])
+    assert guard.ratios(proposed).min() < 0
+    constrained, fraction = guard.constrain(previous, proposed, 12)
+    assert 0 < fraction < 1 and torch.count_nonzero(constrained) > 0
+    assert guard.ratios(constrained).min() >= 0.05
+    assert torch.allclose(constrained, proposed * fraction)
+    constrained.requires_grad_()
+    guard.barrier(constrained).backward()
+    assert torch.isfinite(constrained.grad).all()

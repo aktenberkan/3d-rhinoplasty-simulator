@@ -35,6 +35,14 @@ class FlameModel(nn.Module):
         self.register_buffer("faces", torch.as_tensor(arrays["f"].copy(), dtype=torch.long))
         self.parents = tuple(int(p) for p in arrays["parents"])
 
+    def neutral_identity(self, identity):
+        """Exactly the zero-expression/zero-pose decoder, without redundant LBS."""
+        if identity.shape != (self.identity_components,):
+            raise ValueError("one shared identity vector required")
+        return self.v_template + torch.einsum(
+            "vck,k->vc", self.shapedirs[:, :, : self.identity_components], identity
+        )
+
     def forward(self, identity, expression, pose):
         if identity.shape != (self.identity_components,):
             raise ValueError("one shared identity vector required")

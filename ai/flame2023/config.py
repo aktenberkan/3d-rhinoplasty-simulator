@@ -18,6 +18,9 @@ class FitConfig:
     face_nme_budget: float = 0.005
     coefficient_bound: float = 3.0
     seed: int = 20261205
+    geometry_min_ratio: float = 0.05
+    geometry_barrier_weight: float = 0.001
+    geometry_backtracking_steps: int = 12
 
     def __post_init__(self):
         for field in fields(self):
@@ -32,6 +35,9 @@ class FitConfig:
             elif field.name in ("learning_rate", "nose_weight", "coefficient_bound"):
                 if not value > 0:
                     raise ValueError("fit rate/weight/bound must be positive")
+            elif field.name == "geometry_min_ratio":
+                if not 0 < value < 1:
+                    raise ValueError("geometry_min_ratio must lie strictly between zero and one")
             elif value < 0:
                 raise ValueError("fit priors and budgets must be nonnegative")
 
