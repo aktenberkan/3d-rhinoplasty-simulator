@@ -18,8 +18,13 @@ class SurfaceLandmarks:
             or not document.get("protocol_version")
         ):
             raise ValueError("landmark_review_required")
-        self.experimental_unverified = document.get("review_status") != "approved"
         rows = document.get("points", [])
+        self.experimental_unverified = not (
+            document.get("review_status") == "approved"
+            and document.get("reviewer")
+            and document.get("protocol_version")
+            and all(point.get("review_status", "approved") == "approved" for point in rows)
+        )
         if not allow_unverified and any(p.get("review_status", "approved") != "approved" for p in rows):
             raise ValueError("per_point_landmark_review_required")
         if len(rows) < 6:
