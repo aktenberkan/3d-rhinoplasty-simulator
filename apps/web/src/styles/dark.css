@@ -45,7 +45,7 @@
 
 /* ---------- Shell (theme.css) ---------- */
 :root[data-theme='dark'] .nav-label,
-:root[data-theme='dark'] .slider-limit { color: #7E909D; }
+:root[data-theme='dark'] .slider-limits { color: #7E909D; }
 :root[data-theme='dark'] .nav-item:not(.active) .step-badge { background: var(--surface-2); }
 :root[data-theme='dark'] .nav-item:hover:not(.disabled) { background: var(--surface-2); }
 :root[data-theme='dark'] .nav-item.active .step-badge,

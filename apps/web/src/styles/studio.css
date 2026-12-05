@@ -359,24 +359,19 @@ input[type="range"] {
   cursor: pointer;
 }
 
-.slider-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
 .slider-track { flex: 1; min-width: 0; }
 .slider-track input[type="range"] { display: block; margin: 0; }
 
-.slider-limit {
-  flex: none;
-  min-width: 34px;
+.slider-limits {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 3px;
   font-family: 'JetBrains Mono', monospace;
-  font-size: 9.5px;
+  font-size: 10px;
+  line-height: 1.2;
   color: #9AA8B1;
   white-space: nowrap;
 }
-.slider-row .slider-limit:last-child { text-align: right; }
 
 /* EDITOR FOOTER CONTROLS (UNDO, RESET, COMPARE CTA) */
 .editor-footer {
@@ -922,7 +917,6 @@ button.slider-val-badge:disabled { cursor: not-allowed; }
 }
 
 /* Readability: the smallest studio texts one step larger (colours unchanged). */
-.slider-limit { font-size: 10.5px; }
 .slider-ref-cam { font-size: 10.5px; }
 .slider-blocked, .bridge-note, .demo-pill, .anatomy-badge { font-size: 11px; }
 
@@ -952,4 +946,37 @@ button.slider-val-badge:disabled { cursor: not-allowed; }
   .viewer-card { padding: 12px; }
   .change-caption { display: none; }
   .tool-tabs { margin: 8px 0; }
+}
+
+/* Clean two-row slider cards: name + value on top, full-width slider below, limits underneath.
+   The reference view shows only on the card being used; the cards share the panel's free height. */
+.sliders-scroll { gap: 0; }
+.tool-panel.active { flex: 1 0 auto; gap: 8px; }
+.slider-item {
+  flex: 1 1 0;
+  max-height: 88px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: 7px 12px;
+}
+.slider-top { margin-bottom: 4px; gap: 6px; }
+.slider-top label { font-size: 12.5px; }
+.slider-ref-cam { opacity: 0; transition: opacity 0.15s ease; }
+.slider-item:hover .slider-ref-cam,
+.slider-item:focus-within .slider-ref-cam { opacity: 1; }
+.slider-val-badge { margin-left: 0; }
+.slider-safe-band { margin-top: 4px; }
+.slider-item .slider-track { flex: none; }
+
+/* Shorter windows: the same two-row card, tighter. Below ~660 px the limit row is dropped
+   (the range is still in the slider's value text and in the value field's label). */
+@media (max-height: 860px) and (min-width: 821px) {
+  .slider-item { padding: 4px 12px; }
+  .slider-top { margin-bottom: 2px; }
+  .slider-limits { margin-top: 1px; font-size: 9.5px; }
+  .tool-panel.active { gap: 6px; }
+}
+@media (max-height: 660px) and (min-width: 821px) {
+  .slider-limits { display: none; }
 }
