@@ -66,7 +66,8 @@ async function materialSignature(material: Material): Promise<string> {
     ctx.drawImage(image, 0, 0);
     const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
     fields[key] = { width: canvas.width, height: canvas.height,
-      sha256: await sha256Hex(pixels.slice().buffer), colorSpace: texture.colorSpace };
+      sha256: await sha256Hex(pixels.slice().buffer), colorSpace: texture.colorSpace,
+      minFilter: texture.minFilter, magFilter: texture.magFilter, wrapS: texture.wrapS, wrapT: texture.wrapT };
   }
   return JSON.stringify(fields);
 }

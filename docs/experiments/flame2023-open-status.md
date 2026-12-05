@@ -405,3 +405,38 @@ Private final browser report/index:
 Raw precommit exploration runs v2–v5 retain their execution metadata. The normal fix
 removes a comparison/export artifact; it does not resolve likeness, approved mappings,
 absolute scale, true five-view fitting or RTX5070 end-to-end measurement.
+
+
+## UV sampling and per-chart filtering repair
+
+Analytic synthetic photo gradient exposed a glTF mismatch: old UV positions divided
+by `size-1` gave a LINEAR sample error **3.01515 RGB levels**; texel-center UVs reduce
+this to **0.18182**, within 8-bit quantization. The prior GLB omitted sampler settings,
+which allowed atlas-wide mip filtering across independent triangle charts. Current
+exports explicitly use LINEAR min/mag and clamp wrapping. Same-chart nearest-texel
+padding fills each reserved tile without increasing occupied/photo texel coverage.
+No UV asset or texture was imported from another project.
+
+A private texture-only rebake reads the existing guarded London checkpoint and proves
+all positions and faces exactly reproduce the previous GLB before changing UV/texture.
+It retains the original four fitted views and coefficients. Preliminary measured
+texture/export time: **3.62 s CPU**, excluding model/data loading, fitting and browser;
+not an RTX or upload-to-editable measurement. Photo-sourced occupied texels:
+507680/778128 (**65.2438%**); unobserved remainder is gray. Small coverage changes reflect
+raster-coordinate rounding, not newly observed anatomy or improved fitting.
+
+Visual inspection in product HeadViewer shows substantially reduced triangular texture
+seams. Eye registration/ghosting remains visible. Model geometry was not changed to
+hide this error. New synthetic tests check analytic gradient samples, chart isolation,
+padding/coverage separation, explicit GLB samplers and API mesh-schema compatibility.
+Python actual-model regression: **229 passed, 2 skipped**, one expected width warning;
+skips remain legacy weights and optional segmentation asset. Typecheck passed. Existing
+Chrome modified-GLB regressions also verify filter/wrap signatures after export.
+
+Final private texture report: `/tmp/flame2023-private/texture-texel-centers-v2/report.json`.
+Final private six-view browser index:
+`/tmp/flame2023-private/browser-texel-centers-v2/index.html`.
+All remain unverified, production false, `mm_to_world=null`. No five-view person,
+anatomical mapping, likeness, absolute scale or RTX acceptance gate is promoted by
+this sampling repair. Atlas-wide mip antialiasing is intentionally unavailable until
+a future unwrap/filtering design can preserve chart isolation.

@@ -286,3 +286,37 @@ Successful private run:
 The source is the earlier four-view London development fit; it is still unverified,
 with visible eye/texture misalignment. A successful browser roundtrip does not approve
 that reconstruction or activate candidate ROI masks.
+
+
+## Texel-center UV charts and isolated texture filtering
+
+Current atlas v2 uses glTF texel centers `(pixel + 0.5) / atlas_size`, not pixel positions
+normalized by `size - 1`. CPU texture inspection samples at `uv * size - 0.5`, matching
+glTF LINEAR filtering. All padding pixels use the nearest occupied texel in the same
+reserved chart tile. Padding is excluded from photo coverage; unseen occupied texels
+remain gray. Export explicitly sets LINEAR min/mag sampling and CLAMP_TO_EDGE. Atlas-wide
+mipmaps are disabled for independent triangle charts because coarse levels combine
+unrelated tiles. This baseline trades mipmap antialiasing for chart isolation; fine
+features can still alias at very small viewing sizes. A future efficient unwrap should
+use a separate validated filtering policy.
+
+The GLB exporter and browser roundtrip check sampling/wrap properties as well as actual
+texture pixels. The existing JSON model schema is unchanged; sampling provenance lives
+in reconstruction texture metadata. Original FLAME indices and mesh hashes do not
+change when UV coordinates/padding are regenerated, but the complete GLB hash does.
+Do not reinterpret old atlas metadata as v2 or rewrite historical reports.
+
+Reproduce a texture-only comparison from a stored development checkpoint:
+
+```bash
+python -m scripts.rebake_flame_checkpoint /private/manifest.json \
+  --benchmark-report /private/previous-fit/report.json \
+  --subject subject_HASH --output /private/new-texture-run
+```
+
+The script verifies archive/image/model hashes, reads view order from the previous
+benchmark and requires the checkpoint to reproduce the old exported geometry exactly.
+It performs no fitting, anatomical approval or physical calibration. Private final
+run: `/tmp/flame2023-private/texture-texel-centers-v2/`; browser inspection:
+`/tmp/flame2023-private/browser-texel-centers-v2/index.html`. The source still uses four
+views and unverified correspondence. Improved texture sampling is not likeness proof.

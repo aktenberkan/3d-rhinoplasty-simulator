@@ -5,17 +5,21 @@ Chart packing is a portable baseline; it sacrifices atlas efficiency for determi
 """
 
 import numpy as np
+from scipy.ndimage import distance_transform_edt
 
 from .visibility import normals, rasterize
 
 
 def triangle_atlas(faces, cell=16):
+    if not isinstance(cell, int) or cell < 8:
+        raise ValueError("triangle chart cell must be an integer >= 8")
     side = int(np.ceil(np.sqrt(len(faces))))
     size = side * cell
     corner = np.array([[2, 2], [cell - 3, 2], [2, cell - 3]], dtype=float)
     origin = np.column_stack((np.arange(len(faces)) % side, np.arange(len(faces)) // side)) * cell
     uv_pixels = (origin[:, None, :] + corner).reshape(-1, 2)
-    return uv_pixels / (size - 1), np.arange(len(faces) * 3).reshape(-1, 3), np.asarray(faces).ravel(), size
+    # glTF/OpenGL samples texel i at normalized coordinate (i + 0.5) / size.
+    return (uv_pixels + 0.5) / size, np.arange(len(faces) * 3).reshape(-1, 3), np.asarray(faces).ravel(), size
 
 
 def bilinear(image, xy):
@@ -35,7 +39,7 @@ def bilinear(image, xy):
 
 def bake(faces, uv, export_faces, size, views, *, depth_tolerance=1e-3):
     # views: image, original per-view posed vertices, original projected image XY/camera Z.
-    chart = np.column_stack((uv * (size - 1), np.zeros(len(uv))))
+    chart = np.column_stack((np.round(uv * size - 0.5, 9), np.zeros(len(uv))))
     _, ids, bary = rasterize(chart, export_faces, size, size)
     yy, xx = np.nonzero(ids >= 0)
     face_ids = ids[yy, xx]
@@ -86,22 +90,20 @@ def bake(faces, uv, export_faces, size, views, *, depth_tolerance=1e-3):
     colors = np.full((len(yy), 3), 128.0)
     colors[sourced] = accum[sourced] / total[sourced, None]
     texture[yy, xx] = np.clip(colors, 0, 255).astype(np.uint8)
-    # Dilate only the current chart into its padding; no cross-chart bleeding.
-    for f in range(len(faces)):
-        pixel = (uv[export_faces[f]] * (size - 1)).round().astype(int)
-        x0, y0 = pixel.min(0)
-        x1, y1 = pixel.max(0)
-        for y in range(max(0, y0 - 1), min(size, y1 + 2)):
-            for x in range(max(0, x0 - 1), min(size, x1 + 2)):
-                if ids[y, x] >= 0:
-                    continue
-                near = []
-                for dy, dx in ((-1, 0), (1, 0), (0, -1), (0, 1)):
-                    ny, nx = y + dy, x + dx
-                    if 0 <= ny < size and 0 <= nx < size and ids[ny, nx] == f:
-                        near.append(texture[ny, nx])
-                if near:
-                    texture[y, x] = np.mean(near, axis=0)
+    # Fill each chart's own reserved tile using its nearest triangle texel.
+    # Padding cannot become evidence of photo coverage or borrow another chart.
+    for face in range(len(faces)):
+        pixel = np.rint(uv[export_faces[face]] * size - 0.5).astype(int)
+        x0, y0 = np.maximum(pixel.min(0) - 2, 0)
+        x1, y1 = np.minimum(pixel.max(0) + 2, size - 1)
+        own = ids[y0 : y1 + 1, x0 : x1 + 1] == face
+        if not own.any():
+            continue
+        nearest = distance_transform_edt(~own, return_distances=False, return_indices=True)
+        tile = texture[y0 : y1 + 1, x0 : x1 + 1]
+        # Copy first: the assignment must not depend on traversal order.
+        filled = tile[nearest[0], nearest[1]].copy()
+        tile[~own] = filled[~own]
     coverage = dict(
         occupied_texels=len(yy),
         photo_texels=int(sourced.sum()),
@@ -109,7 +111,10 @@ def bake(faces, uv, export_faces, size, views, *, depth_tolerance=1e-3):
         fallback_fraction=float((~sourced).mean()) if len(sourced) else 1,
         fallback="neutral_gray_unobserved",
         view_contributions=contributions,
-        method="triangle_charts_zbuffer_normal_weighted",
+        method="triangle_charts_zbuffer_normal_weighted_texel_centers_v2",
+        uv_convention="top_down_texel_centers_(i+0.5)/size",
+        padding="nearest_same_chart_reserved_tile_excluded_from_coverage",
+        texture_sampling="linear_no_mipmaps_chart_isolation",
         external_occlusion="not_modeled",
     )
     return texture, coverage

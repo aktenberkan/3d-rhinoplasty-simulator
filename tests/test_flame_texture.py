@@ -37,6 +37,21 @@ def test_photo_coverage_uv_orientation_and_glb_roundtrip(tmp_path):
     report = export_checked(path, v[source], ef, uv, texture)
     _, mesh = load_editable_glb(path)
     assert report["vertex_count"] == 3
+    from services.api.schemas import validate_contract
+
+    validate_contract(
+        "model",
+        dict(
+            schema_version="1.0",
+            model_id="SYNTHETIC_UV_TEST",
+            subject_id="synthetic",
+            coordinate_system="RH_Y_UP_Z_FORWARD",
+            mesh=dict(url="fixture.glb", format="glb", **report),
+            texture=dict(url=None, source="projected_user_photos"),
+            landmarks=dict(url=None),
+            scale=dict(unit="mm_estimated", mm_to_world=None, source="pending_calibration"),
+        ),
+    )
     assert np.array_equal(mesh.faces, ef)
     tex = np.asarray(mesh.visual.material.baseColorTexture)
     assert np.array_equal(tex, texture)
@@ -56,3 +71,54 @@ def test_occluded_layer_gets_no_photo_and_fallback_is_counted():
     )
     assert 0.4 < coverage["photo_fraction"] < 0.6
     assert coverage["fallback_fraction"] > 0.4
+
+
+def test_gltf_texel_centers_reproduce_analytic_photo_gradient():
+    from ai.flame2023.texture_projection import bilinear
+
+    faces = np.array([[0, 1, 2]])
+    vertices = np.array([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]])
+    projected = np.array([[2.0, 2.0, 0.0], [25.0, 2.0, 0.0], [2.0, 25.0, 0.0]])
+    y, x = np.mgrid[:32, :32]
+    image = np.stack((8 * x, 8 * y, np.zeros_like(x)), axis=-1).astype(np.uint8)
+    uv, ef, _, size = triangle_atlas(faces)
+    texture, _ = bake(
+        faces, uv, ef, size, [dict(image=image, vertices=vertices, projected=projected, name="front")]
+    )
+    bary = np.array([5 / 11, 3 / 11, 3 / 11])
+    expected = bilinear(image, (bary @ projected)[None, :2])[0]
+    # Independent glTF LINEAR convention: pixel coordinate = normalized UV * size - 0.5.
+    actual = bilinear(texture, ((bary @ uv) * size - 0.5)[None])[0]
+    np.testing.assert_allclose(actual, expected, atol=1)
+
+
+def test_reserved_tiles_do_not_bleed_or_inflate_photo_coverage():
+    faces = np.array([[0, 1, 2], [3, 4, 5]])
+    vertices = np.array([[0.0, 0.0, 0.0], [1, 0, 0], [0, 1, 0], [2, 0, 0], [3, 0, 0], [2, 1, 0]])
+    projected = vertices * [8, 8, 1] + [2, 2, 0]
+    image = np.full((16, 32, 3), 210, np.uint8)
+    image[:, 16:] = 35
+    uv, ef, _, size = triangle_atlas(faces)
+    texture, coverage = bake(
+        faces, uv, ef, size, [dict(image=image, vertices=vertices, projected=projected, name="front")]
+    )
+    np.testing.assert_array_equal(texture[:16, :16], np.full((16, 16, 3), 210))
+    np.testing.assert_array_equal(texture[:16, 16:32], np.full((16, 16, 3), 35))
+    assert coverage["occupied_texels"] < 2 * 16 * 16
+    assert coverage["photo_fraction"] == 1
+
+
+def test_export_declares_linear_sampler_for_independent_triangle_charts(tmp_path):
+    import json
+    import struct
+
+    faces = np.array([[0, 1, 2]])
+    v = np.array([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]])
+    uv, ef, source, size = triangle_atlas(faces)
+    path = tmp_path / "sampler.glb"
+    export_checked(path, v[source], ef, uv, np.full((size, size, 3), 140, np.uint8))
+    payload = path.read_bytes()
+    length = struct.unpack_from("<I", payload, 12)[0]
+    tree = json.loads(payload[20 : 20 + length])
+    sampler = tree["samplers"][tree["textures"][0]["sampler"]]
+    assert sampler == dict(minFilter=9729, magFilter=9729, wrapS=33071, wrapT=33071)

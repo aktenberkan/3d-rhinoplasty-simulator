@@ -38,7 +38,7 @@ function Review() {
         return { sha256: source.sha256, vertices: g.attributes.position.count,
           faces: g.index!.count / 3, vertex_order_hash, topology_id,
           uv_count: g.attributes.uv?.count, normal_count: g.attributes.normal?.count,
-          texture: image ? { width: image.width, height: image.height } : null,
+          texture: image ? { width: image.width, height: image.height, minFilter: material.map.minFilter, magFilter: material.map.magFilter, wrapS: material.map.wrapS, wrapT: material.map.wrapT } : null,
           review_status: 'unverified', mm_to_world: null, production_allowed: false };
       },
       exportBaseline: async () => {

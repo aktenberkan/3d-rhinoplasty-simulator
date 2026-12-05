@@ -35,7 +35,7 @@ def main():
         keep = ids >= 0
         points = (uv[mesh.faces[ids[keep]]] * bary[keep, :, None]).sum(1)
         rgb[keep] = np.clip(
-            bilinear(texture, points * [texture.shape[1] - 1, texture.shape[0] - 1]), 0, 255
+            bilinear(texture, points * [texture.shape[1], texture.shape[0]] - 0.5), 0, 255
         ).astype(np.uint8)
         tile = Image.fromarray(rgb)
         ImageDraw.Draw(tile).text((12, 12), "UNVERIFIED photo fit | " + name, fill="white")
