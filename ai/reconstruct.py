@@ -6,9 +6,10 @@ Implements the Person 3 side of docs/ai-backend-handoff.md:
         right_profile_path=None, left_profile_path=None, video_path=None, output_dir=None)
     -> {"model": <model.schema.json instance>, "artifacts": {key: flat filename}}
 
-Stage honesty: geometry comes from the FRONT view fit; every supplied view
-with exactly one face contributes photo texture. Multi-view identity fusion
-is not implemented and the metadata says so (``multiview_fusion``).
+Stage honesty: geometry comes from the FRONT view fit by default; every view
+that passes validation contributes photo texture only. Identity fusion exists
+only as an opt-in experiment (``RHINO_MULTIVIEW_FUSION``, default off); the
+metadata says which (``multiview_fusion``, ``geometry_views``, ``texture_views``).
 """
 from __future__ import annotations
 
@@ -183,7 +184,7 @@ def reconstruct_subject(
     geom_vs = front.vs_canonical
     fusion_info = {"mode": "off"}
     if mode == "off":
-        geometry_source, multiview_fusion = "front_view_fit", "not_implemented"
+        geometry_source, multiview_fusion = "front_view_fit", "off"
         log.append("geometry: front-view FaceVerse identity+expression; multi-view identity fusion off "
                    "(experimental flag RHINO_MULTIVIEW_FUSION)")
     else:
@@ -305,6 +306,8 @@ def reconstruct_subject(
         "geometry_source": geometry_source,
         "multiview_fusion": multiview_fusion,
         "multiview_fusion_info": fusion_info,
+        "geometry_views": [f.name for f in fits] if mode != "off" else ["front"],
+        "texture_views": [f.name for f in fits],
         "texture_source": "projected_user_photos",
         "texture_photo_fraction_head": round(photo_frac, 4),
         "texture_stats": {

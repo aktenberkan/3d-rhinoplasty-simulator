@@ -1,21 +1,20 @@
 # Person 3 → Team Lead handoff (AI adapter)
 
 Date: 2026-12-05 · Answers `docs/ai-backend-handoff.md`.
-Branch `feat/ai-reconstruction`, based on `integration` @ `204d83f`.
+Integration candidate: branch **`experiment/texture-segmentation`**, a linear 0-behind / N-ahead descendant of `integration` @ `204d83f` (contains every `feat/ai-reconstruction` commit plus the optional segmentation experiment). Both AI branches are kept until the Team Lead approves cleanup.
 
 ## Status in one line
 
-`ai.reconstruct.FaceVerseAdapter` runs real FaceVerse V4 inference on the RTX 5070 (WSL2) and its output **passes the backend's own `services.api.results.validate_result`** (all six tools advertised). Not yet tested on real competition 3-view photos.
+`ai.reconstruct.FaceVerseAdapter` runs real FaceVerse V4 inference on the RTX 5070 (WSL2). Injected into the real `services.api.main.create_app` and driven through the HTTP routes with three consented real QA photos, the job reaches `ready`, the backend's own `validate_result` accepts it and every artifact URL returns 200. Defaults are truthful: front-view geometry, landmark-hull texture mask, segmentation off, fusion off, scale null.
 
-## 1. Injection
+## 1. Injection (composition module is Person 1's)
 
 ```python
-# Team Lead-owned composition module, e.g. services/api/compose_ai.py (not created by Person 3)
 from ai.reconstruct import FaceVerseAdapter
 from services.api.main import create_app
 
-adapter = FaceVerseAdapter()
-adapter.warmup()            # loads FaceVerse + MediaPipe once (~4–9 s); optional
+adapter = FaceVerseAdapter()   # optional: FaceVerseAdapter(policy=ViewPolicy(...))
+adapter.warmup()               # loads FaceVerse + MediaPipe once (~4–6 s); optional
 app = create_app(adapter=adapter)
 ```
 
@@ -23,10 +22,20 @@ app = create_app(adapter=adapter)
 ~/workspace/rhino-ai/.venv/bin/python -m uvicorn <composition_module>:app --workers 1
 ```
 
-- Method signature matches `ReconstructionAdapter` exactly (three views required, others optional, `output_dir` from the backend).
-- `AdapterUnavailable` (from `services.api.adapter`) is raised for `cuda_unavailable` / `checkpoint_missing`. A required view that is unusable (not exactly one face, blurry, face too small, head yaw outside its role's range) raises `ai.view_validation.ViewValidationError` (subclass of `ValueError`, so today → redacted `reconstruction_failed`) with `.problems = {view: [reasons]}`; the backend could map it to a user-facing "retake photo" error later. Roles are never swapped automatically.
-- Optional: `FaceVerseAdapter(policy=ViewPolicy(...))` or env `RHINO_VIEW_YAW_RANGES` to change yaw ranges/blur thresholds.
-- Upstream code and weights live outside git: `~/workspace/rhino-ai/FaceVerse_v4` (override `FACEVERSE_V4_DIR`). The venv has the backend locks installed too (`requirements-api.txt`, `requirements-dev.txt`); `uv pip check` clean.
+- Signature matches `ReconstructionAdapter`; the backend passes `front_path`, `right_45_path`, `left_45_path`, optional `right_profile_path`, `left_profile_path`, `video_path`, and `output_dir`.
+- One process, one worker: the model is a process-wide singleton on the GPU.
+- Upstream code and weights live outside git: `~/workspace/rhino-ai/FaceVerse_v4` (override `FACEVERSE_V4_DIR`). Setup: `ai/README.md`.
+
+### Errors
+
+| Situation | Adapter raises | Backend today (`services/api/main.py` `run_job`) |
+|---|---|---|
+| CUDA missing / FaceVerse files missing / segmentation flag on but model file missing | `AdapterUnavailable("cuda_unavailable" \| "checkpoint_missing")` | `adapter_unavailable`, "AI adaptörü henüz hazır değil." |
+| Required view unusable: not exactly one face, too blurry, face too small, head yaw outside the role's range (incl. photos in the wrong slot) | `ai.view_validation.ViewValidationError` (a `ValueError`) with `.problems = {view: [reasons]}` | `reconstruction_failed`, generic "Model üretilemedi; tekrar deneyin." (redacted, no path or stack) |
+
+Verified end-to-end: swapping the two 45° photos fails in 0.9 s with the redacted `reconstruction_failed`. Roles are never swapped automatically.
+
+**Recommendation for Person 1 (later API change, not done here):** in `run_job`, map `isinstance(exc, ViewValidationError)` to a new code such as `invalid_view` with stage `validating`, and a fixed per-view message built only from `exc.problems.keys()` (e.g. "Sağ 45° fotoğrafı uygun değil; yeniden çekin."). Do not echo the reason strings verbatim if you prefer a fixed vocabulary; they contain only view names and numbers, no paths. Add the code to `docs/frontend-backend-handoff.md` for Person 2.
 
 ## 2. Return value / artifacts
 
@@ -41,8 +50,8 @@ Private QA files also written to the same dir but **not** in `artifacts`: `textu
 
 ## 3. GLB
 
-- One indexed primitive, one node, identity transform, self-contained (`load_editable_glb` passes). POSITION, NORMAL, TEXCOORD_0, embedded PNG.
-- **Eyeballs merged into the single primitive** with one 4096×2048 atlas: head photo texture left half, FaceVerse template eye textures in top-right cells.
+- One scene, one mesh instanced once (nodes `world` → `head`, no transforms), one indexed primitive, POSITION / NORMAL / TEXCOORD_0, the PNG atlas embedded in the binary buffer, no external URIs. `load_editable_glb` passes.
+- Eyeballs are merged into the single primitive with one 4096×2048 atlas: head photo texture left half, FaceVerse template eye textures right half (always flagged as generated).
 - Vertex layout (15529 vertices / 30836 faces), stored in `reconstruction_metadata.json → vertex_segments`:
 
 | Range | Content |
@@ -52,57 +61,69 @@ Private QA files also written to the same dir but **not** in `artifacts`: `textu
 | 13945 … 14736 | left eyeball (770 + 22 seam copies) |
 | 14737 … 15528 | right eyeball (770 + 22 seam copies) |
 
-- Frame RH_Y_UP_Z_FORWARD = FaceVerse `(x, −y, −z)` (rotation, winding preserved). **+X = subject's left** (checked: `alare_left.x > alare_right.x`).
-- `vertex_order_hash` / `topology_id` = `geometry.nose_regions.mesh_identity` of the reloaded GLB buffers.
+- Frame RH_Y_UP_Z_FORWARD = FaceVerse `(x, −y, −z)` (rotation, winding preserved). **+X = subject's left**.
+- `vertex_order_hash` / `topology_id` = `geometry.nose_regions.mesh_identity` of the reloaded GLB buffers. Nothing is reordered, welded or remeshed after masks and landmarks are computed; masks are computed on the reloaded buffers.
 
 ## 4. Masks, pivot, pairs
 
-- `nose_regions.npz`: exactly the five `(N,)` float64 weights in [0,1], smooth (`smooth_falloff`), gated by FaceVerse `parsing['nose']`. Support sizes on the test subject: dorsal_hump 548, tip 190, alar_left 66, alar_right 66, bridge 297. Eyes and seam copies = 0.
-- `width_pairs`: 294 pairs from FaceVerse's **topological mirror map `symm`** (exact involution), not nearest neighbours. +X first.
+- `nose_regions.npz`: exactly the five `(N,)` float64 weights in [0,1], smooth, gated by FaceVerse `parsing['nose']`. Eyes and seam copies = 0.
+- `width_pairs`: from FaceVerse's **topological mirror map `symm`** (exact involution; mean-shape mirror error 0.0), not nearest neighbours. +X first, −X second, one-to-one, paired weights equal to 1e-12. Count depends on the subject's active mask support (264 on the QA subject, 294 on the upstream test image). Residual y/z differences inside a pair are the person's real asymmetry (QA subject: median 0.17, max 1.42 units vs 43.9 nose width).
 - `pivot` = exported subnasale vertex; `centerline_x` stored.
-- **Centerline snap:** fitted centerline vertices do not share one x. The adapter snaps the nose-area centerline vertices (39 on the test subject, max shift 0.45 units) to `centerline_x` *before* export so `RegionMasks` coverage holds. This is a baked baseline change of < 0.5 FaceVerse units.
-- The adapter runs `RegionMasks(...)` itself before returning, so a binding failure surfaces inside the adapter.
+- **Centerline snap:** fitted centerline vertices do not share one x. The adapter snaps nose-area centerline vertices (39 on the QA subject, max shift 0.51 units) to `centerline_x` before export so `RegionMasks` coverage holds.
+- The adapter runs `RegionMasks(...)` itself before returning.
 
 ## 5. Landmarks
 
-`landmarks.json → landmarks.<name> = {vertex_index, xyz, mediapipe_index}` for nasion 5478, pronasale 5430, subnasale 5656, alare_left 11860, alare_right 4874, columella 5659 (FaceVerse `keypoints_mediapipe`). `xyz` equals the reloaded vertex.
+`landmarks.json → landmarks.<name> = {vertex_index, xyz, mediapipe_index}` for nasion 5478, pronasale 5430, subnasale 5656, alare_left 11860, alare_right 4874, columella 5659 (FaceVerse `keypoints_mediapipe`). `xyz` equals the reloaded vertex exactly.
 
 ## 6. Metadata / provenance
 
-New metadata fields (additive): `view_checks` (yaw, sharpness, face px per view), `view_policy`, `texture_stats` (per-view texels, samples rejected by the face mask, photo/fallback fraction), `multiview_fusion_info`. `skipped_views` now also lists the video as not used.
+`model_name` FaceVerse V4 · `model_repo_commit` 19c67cc4d7234b1ea7d55a185a2cb55fd49bb877 · `weights_file` faceverse_resnet50.pth · `weights_sha256` · `model_files_sha256` (all three files) · `license_status: weights_license_requires_confirmation` · `scale` (below) · `timings` · `source_views`.
 
-`model_name` FaceVerse V4 · `model_repo_commit` 19c67cc4d7234b1ea7d55a185a2cb55fd49bb877 · `weights_file` faceverse_resnet50.pth · `weights_sha256` 9d57cbe8…4c9d98 (all three model files in `model_files_sha256`) · `license_status` weights_license_requires_confirmation · `scale` = model scale (pending_calibration) · `timings` · `source_views` · honest stage fields: `geometry_source: front_view_fit`, `multiview_fusion: not_implemented`.
+Honest stage fields: `geometry_source: front_view_fit`, `multiview_fusion: off`, `geometry_views: ["front"]`, `texture_views` = the validated photos that gave colour. `skipped_views` lists unusable optional profiles and the video ("provided, not used by this pipeline version"). `view_checks` (yaw, sharpness, face px), `view_policy`, `texture_stats` (per-view texels, samples rejected by the face mask, photo/fallback fraction, segmentation mode), `multiview_fusion_info`.
 
-## 7. Timing and memory (RTX 5070 Laptop 8 GB, WSL2, upstream test image 1920×1080 used for all 3 views)
+**Scale (unchanged, Person 1 decision):** `{"unit": "mm_estimated", "mm_to_world": null, "source": "pending_calibration"}`. FaceVerse units are not calibrated millimetres; the five mm tools stay locked, `tip_rotation_deg` works.
 
-| | cold (first call) | warm |
-|---|---|---|
-| model load | 5.9 s | 0 |
-| inference front / right / left | 1.6 s / 11 ms / 10 ms | ~50 ms each |
-| texture bake (3 views) | 5.3 s | 5.7 s |
-| GLB export + reload + mask bind | 0.6 s | 0.6 s |
-| **total backend** | **13.8 s** | **6.8 s** |
-| peak VRAM / RAM | 258 MB / 2.7 GB | 258 MB / 2.9 GB |
+## 7. Defaults and opt-in experiments
 
-Real 3-view QA set (3024×4032 phone photos, 2026-12-05, with view checks + face mask): cold total 14.7 s (model load 3.9 s, texture 8.1 s, GLB 0.6 s), VRAM 258 MB, RAM 2.9 GB. Experimental `id_joint` fusion adds ~4.9 s.
+| Flag | Default | Opt-in | Status |
+|---|---|---|---|
+| `RHINO_TEXTURE_SEGMENTATION` | `off` → landmark-hull mask only | `selfie_multiclass` (local model file, `RHINO_SEGMENTER_MODEL`) | Experimental. Reduces the temple hair band on one subject; +1.4 s, RAM 2.9 → 4.3 GB; glasses untested. Not promoted. |
+| `RHINO_MULTIVIEW_FUSION` | `off` → front-view geometry | `id_weighted`, `id_median`, `id_joint` | Experimental. Landmark NME only; `id_joint` looked less like the subject. Not promoted. |
+| `RHINO_VIEW_YAW_RANGES` | front −15…15°, right_45 −70…−20°, left_45 20…70°, profiles ±60…120° | JSON override | QA observations were −2.1 / −45.9 / +48.4°. Profiles untested on real photos. |
 
-## 8. Verification done
+## 8. Timing and memory (RTX 5070 Laptop 8 GB, WSL2, real 3024×4032 QA photos)
 
-- `pytest` (whole repo, AI venv): **104 passed** (2026-12-05, after view checks + face mask), including `tests/test_ai_reconstruct_smoke.py` → `validate_result` OK, vertex order/anatomy signs, each tool deforms through `export_modified_glb`.
-- Visual QA renders: textured turntable; per-tool before/after (hump −4, tip +4, rot +15, alar −4, tip width −1.3) look anatomically right.
+| | value |
+|---|---|
+| model load (once per process) | 3.9 s |
+| inference per view (warm) | 15–30 ms (first call ~0.9 s) |
+| view checks per view | ~0.2 s |
+| texture bake, 3 views (hull default) | 7.4–8.1 s |
+| GLB export + reload + mask bind | 0.6 s |
+| **job wall time through the API, model warm** | **10.6 s** |
+| peak VRAM / RAM | 258 MB / 3.1 GB |
 
-## 9. Issues for the Team Lead
+## 9. Verification (2026-12-05, existing AI venv, not a clean install)
 
-1. **Scale blocks 5 of 6 tools in the real API.** With `mm_to_world = null`, every `*_mm` parameter raises `ScaleUnavailable`; only `tip_rotation_deg` works. Needs a decision (e.g. `estimated_ipd_assumption` with notes, or FaceVerse units ≈ mm as `other`). Tests above used `mm_to_world = 1.0` locally only.
-2. **Width narrowing flips faces** (`geometry/deform.py`): side displacement is a constant `0.5·width·weight`, so pair vertices close to the centerline cross it. Measured working ranges on the test subject: `tip_width_mm` −1.33…1 (limit −3), `bridge_width_mm` −0.67…2 (limit −2); `alar_width_mm` full range OK. Suggest scaling the lateral offset by distance from the centerline (or clamping), which is a deform.py change, not a mask change.
-3. Should the contract carry an explicit centerline vertex list instead of requiring exact equal x? Then the adapter could drop the centerline snap.
+- `uv pip check`: all compatible. `python -m ai.env_check`: torch 2.7.1+cu128, RTX 5070 Laptop, sm_120 supported, matmul OK.
+- `python -m pytest -q` (whole repo): see `PROJECT_LOG.md` for the count of this commit; includes the real-adapter smoke tests (`validate_result`, coefficient layout vs upstream, wrong-slot rejection, both experimental flags).
+- Real adapter through `create_app` + TestClient with the QA photos: `ready`, capabilities `editable_mesh`, `photo_projected_texture`, six tools; all seven result URLs 200.
+- `scripts/verify_ai_output.py <job_dir>`: 26/26 checks (GLB structure, hashes, masks, landmarks, width_pairs = FaceVerse `symm`, eye weights, texture-mask semantics, defaults, scale, licence).
+- Forward check with Person 1's `fix/width-deformation-safety` (temporary local merge, not pushed): merges cleanly, whole suite passes, and on the real QA mesh `tip_width −3`, `bridge_width −2`, `alar_width −4` give 0 flipped faces and 0 crossing pairs (scale 1.0 used locally for that test only).
 
-## 10. Known AI limitations (not hidden in metadata)
+## 10. Open items for the Team Lead
 
-- Geometry from the front fit only; side views contribute texture, not shape (AI-1).
-- Views are validated (yaw per role, blur, face size, one face); MP4 is ignored.
-- Photo texture is limited to the face inside each photo's MediaPipe landmark hull (fixes earring/hair/background leaks). Hair/scalp, ears and neck use gain-matched FaceVerse model colour, flagged in the private mask. On the 2026-12-05 QA set: 17.2 % of head texels from photos (was 36.7 %, the difference being mostly hair and leaked earring/background).
-- Experimental skin segmentation for texture (`RHINO_TEXTURE_SEGMENTATION=selfie_multiclass`, default off, branch `experiment/texture-segmentation`): removes most of the temple hair band, mesh/masks/landmarks unchanged; metadata `texture_stats.segmentation` records model + SHA-256. Needs the local MediaPipe model file.
-- Multi-view identity fusion exists only as an experiment (`RHINO_MULTIVIEW_FUSION`, default off); not shown to be more accurate.
+1. **View errors are generic** (`reconstruction_failed`); see the recommendation in §1.
+2. **Width flips**: fixed on `fix/width-deformation-safety` (verified above); closes once that branch is merged.
+3. **Centerline list**: should the contract carry an explicit centerline vertex list instead of exact-equal x? Then the adapter could drop the centerline snap.
+4. **Scale**: stays null until a measured reference and exported endpoint mapping exist (`docs/scale-calibration-decision.md` on Person 1's branch). The AI side exports no eye/pupil landmarks yet.
+5. Frontend end-to-end (Person 2's `feat/web-viewer`) has not been run against a real adapter job yet.
+
+## 11. Known AI limitations (also in metadata)
+
+- Geometry from the front fit only; side views contribute texture, not shape.
+- Hair/scalp, ears and neck use gain-matched FaceVerse model colour (bald look), flagged in the private mask. On the QA set 17.2 % of head texels are photo-derived; the unmasked 36.7 % was contaminated (earrings, hair, background) and is never a candidate.
+- Video ignored; profile photos not validated on real data; no glasses in the QA set.
 - Expression of the front photo is kept in the baseline.
-- Weights licence is not stated upstream (FFHQ CC BY-NC-SA in training provenance) → research/demo use until clarified. Details and SHA-256s in `docs/licenses.md`.
+- FaceVerse weights licence not stated upstream (FFHQ CC BY-NC-SA in training provenance) → research/demo use only. The MediaPipe segmenter (Apache 2.0 per its model card) is a separate, optional asset.

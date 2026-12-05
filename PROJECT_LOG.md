@@ -20,11 +20,18 @@
 - Weights licence for `faceverse_v4_2.npy` / `faceverse_resnet50.pth` is not stated upstream; organiser/author clarification needed before any commercial claim.
 - Should the baseline mesh use the photo's expression or a zeroed (neutral) expression? (affects AI-4)
 - (Team Lead) Scale: with `mm_to_world = null` the API rejects all five `*_mm` tools (`ScaleUnavailable`); only tip rotation works. Needs a scale source decision.
-- (Team Lead) `geometry/deform.py` width narrowing flips faces near the centerline: tip_width works only down to −1.33, bridge_width to −0.67.
+- (Team Lead) Width-narrowing flips: fixed on Person 1's `fix/width-deformation-safety` (verified on the real QA mesh: 0 flips at the full negative limits); closes when merged.
 - (Team Lead) Accept an explicit centerline vertex list instead of exact-x equality? Would remove AI-8.
 - Export units: keep FaceVerse units or rescale (e.g. metres) for the viewer? Currently FaceVerse units, `mm_to_world = null`.
 - Promote `RHINO_TEXTURE_SEGMENTATION=selfie_multiclass` to default after more subjects (incl. glasses) are checked?
-- (Team Lead) Map `ViewValidationError` to a user-facing input error code? (AI-10)
+- (Team Lead) Map `ViewValidationError` to a user-facing input error code? (AI-10; concrete proposal in `ai/HANDOFF.md` §1)
+
+## 2026-12-05 — Integration readiness: one AI candidate branch, real API end-to-end, output verifier
+
+**Change:** Selected `experiment/texture-segmentation` as the single AI integration candidate. Metadata `multiview_fusion` is now `off` instead of `not_implemented` (the experimental code exists, default is off), plus explicit `geometry_views: ["front"]` and `texture_views`. New `scripts/verify_ai_output.py` (26 checks on a real output dir). `ai/HANDOFF.md` rewritten for integration (error mapping table and API recommendation, flag table, real-photo timings, forward check). No change to `services/`, `geometry/`, `shared/`, `apps/`.
+**Logic:** History is linear: `integration` 204d83f → ee8ad4d → cef930e (= `origin/feat/ai-reconstruction`) → 3126a14 (= `origin/experiment/texture-segmentation`); the experiment branch is 0 behind integration and a strict superset of the feature branch, so no cherry-pick, merge or new branch was needed. Both remote branches kept. Nobody else reads `multiview_fusion` (grepped integration, web-viewer and width-safety branches), so the value change is safe. Two first-draft verifier checks were wrong and were corrected, not loosened silently: the GLB has nodes `world`→`head` (one scene, one mesh instance, no transforms, which the backend loader accepts), and pair y/z differences are the subject's real asymmetry (pairs equal FaceVerse `symm`, mean-shape mirror error 0.0).
+**Verification:** Existing venv (not a clean install): Python 3.9.25, `uv pip check` OK, `ai.env_check` RTX 5070 Laptop sm_120 OK. `pytest -q` 114 passed (AI files 24 passed); `ruff check` clean; `ruff format --check` clean except Team Lead's `docs/ai-backend-handoff.md` (untouched). Real adapter injected into `create_app`, QA photos posted through `/api/v1/reconstruct` with TestClient: job `ready` in 10.6 s (model warm), six tools, scale null, all 7 result URLs 200; swapped 45° photos → `reconstruction_failed` (redacted) in 0.9 s. `verify_ai_output.py` on that job: 26/26. Temporary local merge with `origin/fix/width-deformation-safety`: clean, 163 passed, real-mesh width tools at −3/−2/−4 → 0 flipped faces, 0 crossing pairs; temp worktree removed, nothing pushed from it.
+**Debt:** AI-10 (needs Person 1), frontend E2E not run, profiles/glasses untested, scale null.
 
 ## 2026-12-05 — EXPERIMENT: Selfie Multiclass skin segmentation for texture (branch experiment/texture-segmentation)
 

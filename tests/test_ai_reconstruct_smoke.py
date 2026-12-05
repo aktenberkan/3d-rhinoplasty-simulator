@@ -86,7 +86,8 @@ def test_backend_validate_result_accepts_output(result):
     assert len(published["capabilities"]["nose_tools"]) == 6
     assert json.loads((root / "job1/model.json").read_text())["texture"]["source"] == "projected_user_photos"
     meta = json.loads((root / "job1/reconstruction_metadata.json").read_text())
-    assert meta["geometry_source"] == "front_view_fit" and meta["multiview_fusion"] == "not_implemented"
+    assert meta["geometry_source"] == "front_view_fit" and meta["multiview_fusion"] == "off"
+    assert meta["geometry_views"] == ["front"] and meta["texture_views"] == ["front", "right_45", "left_45"]
     st = meta["texture_stats"]
     assert 0 < st["photo_fraction_head"] < 1 and set(st["rejected_by_face_mask"]) == {
         "front",

@@ -38,6 +38,7 @@ $PY -m ai.env_check                      # CUDA + sm_120 + real matmul check
 $PY -m ai.inspect_faceverse_model        # model file structure / UV / MediaPipe mapping
 $PY scripts/benchmark_inference.py --front F.jpg --right45 R.jpg --left45 L.jpg --output outputs/K1   # also runs backend validate_result
 $PY scripts/multiview_fusion_experiment.py --front F.jpg --right45 R.jpg --left45 L.jpg --output outputs/fusion-exp
+$PY scripts/verify_ai_output.py outputs/K1   # GLB/masks/landmarks/width_pairs/defaults checks on a real output
 $PY -m pytest   # whole repo; AI smoke tests skip without weights/CUDA
 ```
 
@@ -87,11 +88,11 @@ If the flag is on and the file is missing, the adapter raises `AdapterUnavailabl
 
 ## Experimental multi-view identity fusion (off by default)
 
-`RHINO_MULTIVIEW_FUSION=id_weighted|id_median|id_joint` replaces the front fit's identity coefficients with a fused identity (expression/pose stay from the front view). Metadata then reports `geometry_source: front_expression_pose_multiview_identity` and `multiview_fusion: experimental_<mode>`. Default `off` keeps `front_view_fit` / `not_implemented`. Run `scripts/multiview_fusion_experiment.py` to compare; results so far in `PROJECT_LOG.md` (not justified as default yet).
+`RHINO_MULTIVIEW_FUSION=id_weighted|id_median|id_joint` replaces the front fit's identity coefficients with a fused identity (expression/pose stay from the front view). Metadata then reports `geometry_source: front_expression_pose_multiview_identity` and `multiview_fusion: experimental_<mode>`. Default `off` keeps `geometry_source: front_view_fit`, `multiview_fusion: off`, `geometry_views: ["front"]`. Run `scripts/multiview_fusion_experiment.py` to compare; results so far in `PROJECT_LOG.md` (not justified as default yet).
 
 ## Current limitations
 
-- Geometry is the **front-view fit only** by default; fusion exists only behind the experimental flag (metadata says `multiview_fusion: not_implemented` when off). Side views add texture only.
+- Geometry is the **front-view fit only** by default; fusion exists only behind the experimental flag (metadata: `multiview_fusion: off`, `geometry_views: ["front"]`, `texture_views` lists the photos that gave colour). Side views add texture only.
 - MP4 is ignored (listed in `skipped_views`).
 - Hair/scalp, ears and neck use model skin colour (bald look). With the default hull-only mask, hair falling over the temple in a 45° photo can leak as a dark band; the experimental segmentation flag removes most of it.
 - Expression from the photo is kept in the mesh (open mouth if the photo has one).

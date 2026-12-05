@@ -22,6 +22,7 @@ geometry/                   Person 1 — RegionMasks binding (nose_regions.py), 
 shared/contracts/           model.schema.json, changes.schema.json
 scripts/benchmark_inference.py  run the adapter on 3 photos, backend validate_result, QA render
 scripts/multiview_fusion_experiment.py  front-only vs fused identity: landmark NME (in-sample, held-out), shape change, renders
+scripts/verify_ai_output.py  26 integration checks on a real adapter output dir (GLB, hashes, masks, pairs vs symm, defaults)
 scripts/texture_mask_comparison.py  QA: no mask vs landmark hull vs hull+segmentation on the same fits
 requirements-ai.txt         AI venv pins (torch cu128, mediapipe, opencv, trimesh, scipy) layered on the API/dev locks
 tests/test_ai_reconstruct_smoke.py  AI smoke test (skips without weights): contract, coeff layout vs upstream, wrong-slot rejection, fusion flag
