@@ -34,11 +34,11 @@ export function AttenuationNote({ report, className = 'bridge-note' }: { report:
   const summary = attenuationSummary(report);
   if (!summary) return null;
   return (
-    <div className={className} role="status">
+    <div className={className} role="status" data-testid="attenuation-report">
       <ShieldAlert aria-hidden />
       <span>
         <strong>Mesh güvenliği için istenen değişiklik azaltıldı.</strong> Genişlik değişikliği istenenin altında uygulandı ({summary}).
-        Gösterilen mm değerleri istenen (nominal) değerlerdir; modeldeki gerçek değişim daha küçüktür.
+        Gösterilen değerler nominal taleptir; bu katsayılar gerçekleşmiş mm ölçüsü değildir.
       </span>
     </div>
   );

@@ -1,6 +1,6 @@
 import { createContext, useContext, useMemo, useState, type ReactNode } from 'react';
 import type { ReconstructionResult } from '../types/contracts';
-import { DEFAULT_PARAMS, type ToolKey, type ToolParams } from '../studio/tools';
+import { CORE_KEYS, DEFAULT_PARAMS, type ToolKey, type ToolParams } from '../studio/tools';
 
 export type Step = 'upload' | 'studio' | 'compare';
 
@@ -12,6 +12,19 @@ interface Timer {
 }
 
 const UNDO_LIMIT = 30;
+
+export function hasMetricScale(result: ReconstructionResult | null): boolean {
+  // Mock is a visibly synthetic, analytically dimensioned demo; never an API fallback.
+  if (result?.mock === true) return true;
+  const coefficient = result?.model?.scale.mm_to_world;
+  return typeof coefficient === 'number' && Number.isFinite(coefficient) && coefficient > 0;
+}
+
+export function parametersAllowedByModel(params: ToolParams, result: ReconstructionResult | null): ToolParams {
+  const out = { ...params };
+  if (!hasMetricScale(result)) for (const key of CORE_KEYS) if (key.endsWith('_mm')) out[key] = 0;
+  return out;
+}
 
 interface SimulationState {
   step: Step;
@@ -63,13 +76,13 @@ export function SimulationProvider({ children }: { children: ReactNode }) {
 
       params,
       setParam: (key, v) => {
-        setParams((p) => ({ ...p, [key]: v }));
+        setParams((p) => parametersAllowedByModel({ ...p, [key]: v }, result));
         setLastChanged(key);
       },
       commitSnapshot: () => setHistory((h) => [...h.slice(-(UNDO_LIMIT - 1)), params]),
       undo: () => {
         if (!history.length) return;
-        setParams(history[history.length - 1]);
+        setParams(parametersAllowedByModel(history[history.length - 1], result));
         setHistory((h) => h.slice(0, -1));
         setLastChanged(null);
       },

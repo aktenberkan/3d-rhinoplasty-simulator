@@ -7,6 +7,8 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { API_MODE, fileUrl } from '../api/client';
 import type { ReconstructionResult } from '../types/contracts';
 import { createDemoGlb } from './demoGlb';
+import { assertSelfContainedGlb } from './glbContainer';
+import { validateMesh } from './deform';
 
 export interface ModelSource {
   kind: 'demo' | 'api';
@@ -29,7 +31,8 @@ export async function sha256Hex(bytes: ArrayBuffer): Promise<string> {
 }
 
 /** Contract (docs/ai-backend-handoff.md): one indexed editable primitive, identity node transform. */
-async function parseGlb(bytes: ArrayBuffer, kind: ModelSource['kind'], fileName: string): Promise<ModelSource> {
+export async function parseGlb(bytes: ArrayBuffer, kind: ModelSource['kind'], fileName: string): Promise<ModelSource> {
+  assertSelfContainedGlb(bytes);
   const [sha256, gltf] = await Promise.all([sha256Hex(bytes), new GLTFLoader().parseAsync(bytes.slice(0), '')]);
   const meshes: Mesh[] = [];
   gltf.scene.updateMatrixWorld(true);
@@ -44,6 +47,7 @@ async function parseGlb(bytes: ArrayBuffer, kind: ModelSource['kind'], fileName:
     throw new Error('GLB düğüm dönüşümü kimlik (identity) değil; maskeler bu konumlarla eşleşmez.');
   }
   if (!mesh.geometry.index) throw new Error('GLB indeksli değil.');
+  validateMesh(mesh.geometry.attributes.position.array, mesh.geometry.index.array);
   return { kind, bytes, sha256, fileName, geometry: mesh.geometry, material: mesh.material };
 }
 
@@ -65,9 +69,10 @@ async function loadSource(result: ReconstructionResult): Promise<ModelSource> {
 }
 
 export function useModelSource(result: ReconstructionResult | null): ModelState {
-  const [state, setState] = useState<ModelState>({ status: 'loading' });
+  const [bound, setBound] = useState<{ result: ReconstructionResult | null; state: ModelState }>({ result: null, state: { status: 'loading' } });
   useEffect(() => {
     if (!result) return;
+    const setState = (state: ModelState) => setBound({ result, state });
     let alive = true;
     let loaded: ModelSource | null = null;
     setState({ status: 'loading' });
@@ -83,7 +88,8 @@ export function useModelSource(result: ReconstructionResult | null): ModelState 
       if (loaded) disposeSource(loaded);
     };
   }, [result]);
-  return state;
+  // Result identity changes invalidate the old source before effects/fetches complete.
+  return result !== null && bound.result === result ? bound.state : { status: 'loading' };
 }
 
 function disposeSource(s: ModelSource) {

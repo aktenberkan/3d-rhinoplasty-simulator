@@ -85,7 +85,7 @@ export function ExportModal({
   source,
   afterPositions,
   deformError,
-  deformReport,
+  safetyReport,
 }: {
   open: boolean;
   onClose(): void;
@@ -93,7 +93,7 @@ export function ExportModal({
   source: ModelSource | null;
   afterPositions: Float32Array | null;
   deformError: string | null;
-  deformReport: DeformReport | null;
+  safetyReport: DeformReport | null;
 }) {
   const { result, params } = useSimulation();
   const [orig, setOrig] = useState<GlbState>({ busy: false });
@@ -147,7 +147,7 @@ export function ExportModal({
       : deformError
         ? describeDeformError(deformError).text
         : null;
-  const attenuated = attenuationSummary(deformReport);
+  const attenuated = attenuationSummary(safetyReport);
 
   return (
     <div className="modal-backdrop open" onClick={(e) => e.target === e.currentTarget && onClose()}>
@@ -189,7 +189,7 @@ export function ExportModal({
                 <span className="why">{modBlock}</span>
               ) : (
                 <>
-                  <Status state={mod} idle="Güncel 6 araç değeri uygulanmış, doku gömülü GLB" />
+                  <Status state={mod} idle="Güvenlik motorunun kabul ettiği geometri; nominal talep gerçekleşmiş ölçüm değildir" />
                   {attenuated && (
                     <span className="why">
                       Mesh güvenliği için istenen değişiklik azaltıldı ({attenuated}); GLB, modelde gösterilen azaltılmış hâli içerir.
@@ -214,15 +214,22 @@ export function ExportModal({
             chip="modifications.json"
             desc={
               <>
-                Ortak sözleşme (changes.schema.json): 6 temel araç, ölçek ve eksen
+                Talep kaydı (changes.schema.json): 6 nominal değer, ölçek ve eksen; gerçekleşmiş mm ölçümü değildir
                 {attenuated && <span className="why">Dosyadaki değerler istenen (nominal) değerlerdir; uygulanan genişlik değişimi daha küçüktür.</span>}
               </>
             }
           >
-            <button className="dl-btn" onClick={() => downloadJson(buildModifications(model, params, new Date().toISOString()), 'modifications.json')}>
+            <button className="dl-btn" disabled={!!modBlock} title={modBlock ?? undefined} onClick={() => downloadJson(buildModifications(model, params, new Date().toISOString()), 'modifications.json')}>
               <Code aria-hidden /> JSON İndir
             </button>
           </Row>
+          {safetyReport && (
+            <Row title="Deformasyon Güvenlik Raporu" chip="deformation_safety.json" desc={safetyReport.attenuated ? 'Talep azaltıldı. Katsayılar gerçekleşmiş mm ölçüsü değildir.' : 'Motor tanılaması; gerçek ölçüm kaydı değildir.'}>
+              <button className="dl-btn" disabled={!!modBlock} onClick={() => downloadJson(safetyReport, 'deformation_safety.json')}>
+                <Code aria-hidden /> Tanılama JSON
+              </button>
+            </Row>
+          )}
           <Row title="Ek Araç Değerleri" chip="bonus_tools.json" desc="6 ek araç; ortak sözleşmeye eklenene kadar ayrı dosyada">
             <button
               className="dl-btn"

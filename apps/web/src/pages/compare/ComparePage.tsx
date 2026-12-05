@@ -77,7 +77,7 @@ function CurtainDivider({ value, onChange }: { value: number; onChange(v: number
 
 export function ComparePage({ edit }: { edit: EditedModel }) {
   const { params, setStep } = useSimulation();
-  const { model, source, isDemo, bridge, afterPositions, deformError, deformReport } = edit;
+  const { model, source, isDemo, bridge, afterPositions, deformError, safetyReport } = edit;
   const [mode, setMode] = useState<Mode>('sbs');
   const [camera, setCamera] = useState<Request<CameraKey>>({ value: 'front', nonce: 1 });
   const [curtain, setCurtain] = useState(0.5);
@@ -90,7 +90,7 @@ export function ComparePage({ edit }: { edit: EditedModel }) {
   const changed = CORE_KEYS.filter((k) => params[k] !== 0);
   // A zero parameter set reproduces the baseline exactly, so it is not labelled as a simulation.
   const simulated = afterPositions !== null && changed.length > 0;
-  const attenuated = attenuationSummary(deformReport) !== null;
+  const attenuated = attenuationSummary(safetyReport) !== null;
   const WIDTH = ['tip_width_mm', 'alar_width_mm', 'bridge_width_mm'];
   const afterLabel = simulated ? 'SONRASI • SİMÜLASYON ÖNİZLEMESİ' : 'SONRASI • değişiklik uygulanmadı';
   const angleLabel = PRESET_BY_KEY[camera.value].label;
@@ -209,7 +209,7 @@ export function ComparePage({ edit }: { edit: EditedModel }) {
         ) : !bridge.available && changed.length ? (
           <p className="delta-empty">Deformasyon kullanılamıyor: {bridge.reason}</p>
         ) : (
-          <AttenuationNote report={deformReport} className="bridge-note delta-note" />
+          <AttenuationNote report={safetyReport} className="bridge-note delta-note" />
         )}
         {changed.length ? (
           <div className="delta-chips">
@@ -239,7 +239,7 @@ export function ComparePage({ edit }: { edit: EditedModel }) {
         source={source}
         afterPositions={afterPositions}
         deformError={deformError}
-        deformReport={deformReport}
+        safetyReport={safetyReport}
       />
     </>
   );

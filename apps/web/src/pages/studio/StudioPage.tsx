@@ -20,7 +20,7 @@ export function StudioPage({ edit }: { edit: EditedModel }) {
   const [exportOpen, setExportOpen] = useState(false);
   const toastTimer = useRef<ReturnType<typeof setTimeout>>();
 
-  const { model, source, isDemo, bridge, afterPositions, deformError, deformReport } = edit;
+  const { model, source, isDemo, bridge, afterPositions, deformError, safetyReport } = edit;
 
   const goCamera = (key: CameraKey, announce: boolean) => {
     setCamera((c) => ({ value: key, nonce: c.nonce + 1 }));
@@ -191,7 +191,7 @@ export function StudioPage({ edit }: { edit: EditedModel }) {
           </div>
         </div>
 
-        <ToolPanel bridge={bridge} deformError={deformError} deformReport={deformReport} onActivate={(cam) => goCamera(cam, true)} onCompare={() => setStep('compare')} />
+        <ToolPanel bridge={bridge} deformError={deformError} safetyReport={safetyReport} onActivate={(cam) => goCamera(cam, true)} onCompare={() => setStep('compare')} />
       </section>
 
       <ExportModal
@@ -201,7 +201,7 @@ export function StudioPage({ edit }: { edit: EditedModel }) {
         source={source}
         afterPositions={afterPositions}
         deformError={deformError}
-        deformReport={deformReport}
+        safetyReport={safetyReport}
       />
     </>
   );

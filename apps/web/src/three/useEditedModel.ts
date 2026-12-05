@@ -5,7 +5,7 @@ import { useMemo } from 'react';
 import { useSimulation } from '../state/simulationStore';
 import { CORE_KEYS, type CoreKey } from '../studio/tools';
 import type { DeformationBridge } from './DeformationBridge';
-import { DeformError, type DeformReport } from './deform';
+import { DeformError, type WidthSafetyReport } from './deform';
 import type { BaselineMesh } from './HeadViewer';
 import { useModelSource, type ModelSource, type ModelState } from './modelSource';
 import { useDeformationBridge } from './useDeformationBridge';
@@ -17,10 +17,9 @@ export interface EditedModel {
   bridge: DeformationBridge;
   /** Deformed positions; null = same as baseline (no change, or deformation blocked). */
   afterPositions: Float32Array | null;
-  /** Python-compatible error (scale_unavailable, symmetry_unavailable, unsafe_deformation, …). */
+  /** Python-compatible error (scale_unavailable, symmetry_unavailable, …) for the current values. */
   deformError: string | null;
-  /** Width-safety diagnostics of the current "after" mesh (null when nothing was deformed). */
-  deformReport: DeformReport | null;
+  safetyReport: WidthSafetyReport | null;
 }
 
 export function useEditedModel(): EditedModel {
@@ -51,18 +50,16 @@ export function useEditedModel(): EditedModel {
   );
 
   // Recomputed from the baseline + full parameter set on every change (never cumulative).
-  const { afterPositions, deformError, deformReport } = useMemo(() => {
-    const none = { afterPositions: null, deformError: null, deformReport: null };
-    if (!baseline) return none;
+  const { afterPositions, deformError, safetyReport } = useMemo(() => {
+    if (!baseline) return { afterPositions: null, deformError: null, safetyReport: null };
     try {
-      const r = bridge.deform(baseline.positions, coreParams);
-      return r ? { afterPositions: r.positions, deformError: null, deformReport: r.report } : none;
+      const deformed = bridge.deformWithReport(baseline.positions, coreParams);
+      return { afterPositions: deformed?.positions ?? null, deformError: null, safetyReport: deformed?.report ?? null };
     } catch (e) {
-      // Same codes as Python; the "after" mesh then stays the unchanged baseline.
       const msg = e instanceof DeformError ? `${e.code}: ${e.message}` : String(e);
-      return { afterPositions: null, deformError: msg, deformReport: null };
+      return { afterPositions: null, deformError: msg, safetyReport: null };
     }
   }, [bridge, baseline, coreParams]);
 
-  return { model, source, isDemo, bridge, afterPositions, deformError, deformReport };
+  return { model, source, isDemo, bridge, afterPositions, deformError, safetyReport };
 }

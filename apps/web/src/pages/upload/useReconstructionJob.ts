@@ -3,8 +3,8 @@ import { ApiRequestError, client } from '../../api/client';
 import type { ApiError, JobState, ReconstructionFiles, ReconstructionResult } from '../../types/contracts';
 
 const POLL_MS = 800;
-/** Consecutive transient failures tolerated while polling before the job is reported as failed. */
-const MAX_TRANSIENT = 4;
+/** Total attempts per polling/result request, including the initial call. */
+const MAX_ATTEMPTS = 4;
 
 export type JobPhase =
   | { kind: 'idle' }
@@ -19,21 +19,21 @@ function toApiError(e: unknown): ApiError {
 
 /** Network drop, 5xx or 409 (result not ready yet): worth another try. 4xx contract errors are not. */
 function isTransient(e: unknown): boolean {
-  return e instanceof ApiRequestError && (e.httpStatus === 0 || e.httpStatus === 409 || e.httpStatus >= 502);
+  return e instanceof ApiRequestError && (e.httpStatus === 0 || e.httpStatus === 409 || e.httpStatus >= 500);
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /**
  * Calls `fn` again after a pause when it fails transiently; one request at a time, never overlapping.
- * Gives up (rethrows) after MAX_TRANSIENT consecutive transient failures or on any other error.
+ * Gives up (rethrows) after MAX_ATTEMPTS total attempts or on any other error.
  */
 async function retrying<T>(fn: () => Promise<T>, cancelled: () => boolean): Promise<T | null> {
   for (let attempt = 0; ; attempt++) {
     try {
       return await fn();
     } catch (e) {
-      if (!isTransient(e) || attempt >= MAX_TRANSIENT) throw e;
+      if (!isTransient(e) || attempt >= MAX_ATTEMPTS - 1) throw e;
       await sleep(POLL_MS * (attempt + 2));
       if (cancelled()) return null;
     }

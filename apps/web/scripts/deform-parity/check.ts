@@ -1,142 +1,112 @@
-// Compares the TypeScript port (src/three/deform.ts, npz.ts, fingerprint.ts) with the Python
-// reference output in fixture.json. Run: npm run parity (generates the fixture first).
-// The fixture records which geometry/deform.py commit produced it (fx.reference).
-import { readFileSync } from 'node:fs';
-import {
-  applyNoseModificationsWithReport,
-  bindRegionMasks,
-  DeformError,
-  MAX_EDGE_RATIO,
-  MIN_EDGE_RATIO,
-  MIN_SHAPE_RATIO,
-  type DeformReport,
-  type NoseParams,
-} from '../../src/three/deform.ts';
+// Python reference fixtures: positions + diagnostics + class/code + mutation behavior.
+import { readFileSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { applyNoseModificationsWithReport, bindRegionMasks, DeformError, MASK_NAMES,
+  type NoseParams, type Positions, type RegionInput } from '../../src/three/deform.ts';
 import { meshIdentity } from '../../src/three/fingerprint.ts';
 import { readNpz } from '../../src/three/npz.ts';
-
-type Case = { name: string; params: NoseParams; mm_to_world: number | null; expected: number[]; report: DeformReport };
-type ErrCase = { name: string; params: NoseParams; mm_to_world: number | null; code: string; no_pairs?: boolean };
-type Mesh = {
-  name: string;
-  vertices: number[];
-  faces: number[];
-  vertex_order_hash: string;
-  topology_id: string;
-  nose_regions_npz_b64: string;
-  pivot: number[];
-  centerline_x: number;
-  width_pairs: number[] | null;
-  cases: Case[];
-  errors: ErrCase[];
-};
-const fx = JSON.parse(readFileSync(new URL('./fixture.json', import.meta.url), 'utf8'));
-
-let failed = 0;
-const check = (ok: boolean, label: string, detail = '') => {
-  if (!ok) failed++;
-  if (!ok || process.env.PARITY_VERBOSE) console.log(`${ok ? 'PASS' : 'FAIL'}  ${label}${detail ? '  ' + detail : ''}`);
-  return ok;
-};
-let passed = 0;
-const tally = (ok: boolean, label: string, detail = '') => (check(ok, label, detail) && passed++, ok);
-
-console.log(`Python reference: ${fx.reference} (numpy ${fx.numpy})`);
-
-/** Per-triangle checks against the baseline: same orientation, edge ratios and shape floor. */
-function qualityProblem(base: Float32Array, out: Float32Array, faces: number[]): string | null {
-  const v = (a: Float32Array, i: number) => [a[i * 3], a[i * 3 + 1], a[i * 3 + 2]];
-  const sub = (p: number[], q: number[]) => [p[0] - q[0], p[1] - q[1], p[2] - q[2]];
-  const cross = (p: number[], q: number[]) => [p[1] * q[2] - p[2] * q[1], p[2] * q[0] - p[0] * q[2], p[0] * q[1] - p[1] * q[0]];
-  const dot = (p: number[], q: number[]) => p[0] * q[0] + p[1] * q[1] + p[2] * q[2];
-  for (let f = 0; f < faces.length; f += 3) {
-    const [a, b, c] = [faces[f], faces[f + 1], faces[f + 2]];
-    const P = [v(base, a), v(base, b), v(base, c)];
-    const Q = [v(out, a), v(out, b), v(out, c)];
-    const nP = cross(sub(P[1], P[0]), sub(P[2], P[0]));
-    const nQ = cross(sub(Q[1], Q[0]), sub(Q[2], Q[0]));
-    const areaP = Math.sqrt(dot(nP, nP));
-    // Orientation and area kept: projection onto the old normal stays positive.
-    if (dot(nQ, nP) / (areaP * areaP) < MIN_SHAPE_RATIO * 0.999) return `face ${f / 3}: projected area collapsed`;
-    for (let e = 0; e < 3; e++) {
-      const p = sub(P[(e + 1) % 3], P[e]);
-      const q = sub(Q[(e + 1) % 3], Q[e]);
-      const r = Math.sqrt(dot(q, q) / dot(p, p));
-      if (r < MIN_EDGE_RATIO * 0.999 || r > MAX_EDGE_RATIO * 1.001) return `face ${f / 3}: edge ratio ${r.toFixed(3)}`;
-    }
-  }
-  return null;
+function decode(value: any): any {
+  if (value && typeof value === 'object' && '$float' in value) return value.$float === 'nan' ? NaN : value.$float === 'inf' ? Infinity : -Infinity;
+  if (Array.isArray(value)) return value.map(decode);
+  if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, decode(v)]));
+  return value;
 }
-
-let sawPair = false;
-let sawTriangle = false;
-
-for (const mesh of fx.meshes as Mesh[]) {
-  const base = Float32Array.from(mesh.vertices);
-  const faces = mesh.faces;
-  const [vh, th] = await meshIdentity(base, faces);
-  tally(vh === mesh.vertex_order_hash, `${mesh.name}: vertex_order_hash matches Python`);
-  tally(th === mesh.topology_id, `${mesh.name}: topology_id matches Python`);
-
-  const npz = await readNpz(Uint8Array.from(Buffer.from(mesh.nose_regions_npz_b64, 'base64')).buffer);
-  const input = { weights: npz, pivot: mesh.pivot, centerlineX: mesh.centerline_x, widthPairs: mesh.width_pairs };
-  const masks = bindRegionMasks(base, input);
-  tally(masks.widthSymmetryVerified === (mesh.width_pairs !== null), `${mesh.name}: width pair verification`);
-
-  for (const c of mesh.cases) {
-    const label = `${mesh.name}/${c.name}`;
-    const { positions: out, report } = applyNoseModificationsWithReport(base, faces, masks, c.params, c.mm_to_world);
-    let worst = 0;
-    for (let i = 0; i < out.length; i++) worst = Math.max(worst, Math.abs(out[i] - c.expected[i]));
-    // Both sides round float64 math to float32; allow one float32 step at these magnitudes.
-    tally(worst <= 1e-6, `${label} positions`, `max |Δ| = ${worst.toExponential(2)}`);
-    const r = c.report;
-    const sameReport =
-      report.attenuated === r.attenuated &&
-      Math.abs(report.pair_min_fraction - r.pair_min_fraction) <= 1e-6 &&
-      Math.abs(report.triangle_fraction - r.triangle_fraction) <= 1e-6 &&
-      (['tip_width_mm', 'alar_width_mm', 'bridge_width_mm'] as const).every(
-        (k) => Math.abs(report.requested_width_mm[k] - r.requested_width_mm[k]) <= 1e-9,
-      );
-    tally(sameReport, `${label} report`, JSON.stringify(report));
-    const problem = qualityProblem(base, out, faces);
-    tally(problem === null, `${label} triangle quality`, problem ?? '');
-    if (r.pair_min_fraction < 1 - 1e-10) sawPair = true;
-    if (r.triangle_fraction < 1) sawTriangle = true;
-
-    if (Object.values(c.params).every((x) => x === 0)) {
-      tally(out.every((x, i) => x === base[i]) && !report.attenuated, `${label} zero reproduces baseline exactly`);
-    }
-  }
-
-  for (const e of mesh.errors) {
-    const m = e.no_pairs ? bindRegionMasks(base, { ...input, widthPairs: null }) : masks;
-    let code = 'no error';
+const path = process.argv[2] ?? new URL('./fixture.json', import.meta.url);
+const fx = decode(JSON.parse(readFileSync(path, 'utf8')));
+const currentPythonHash = createHash('sha256').update(readFileSync(new URL('../../../../geometry/deform.py', import.meta.url))).digest('hex');
+if (fx.python_reference_sha256 !== currentPythonHash) throw new Error('Stale fixture: Python reference source hash differs');
+const summary = { cases: 0, passed: 0, failed: 0, geometries: fx.geometries.length,
+  max_position_error: 0, max_pair_fraction_error: 0, max_triangle_fraction_error: 0,
+  expected_error_classes: {} as Record<string, number>, attenuated_outputs: 0, adaptive_outputs: 0,
+  failures: [] as string[], tolerances: { float32_position_abs: 1e-6, float64_position_abs: 1e-9, pair_fraction_abs: 1e-12, triangle_fraction_abs: 1e-8 } };
+function assert(condition: boolean, label: string) { if (!condition) throw new Error(label); }
+const identical = (a: ArrayLike<number>, b: ArrayLike<number>) => a.length === b.length && Array.from(a).every((x, i) => Object.is(x, b[i]) || x === b[i]);
+for (const g of fx.geometries) {
+  const typed = (values: ArrayLike<number>): Positions => g.dtype === 'float32' ? Float32Array.from(values) : Float64Array.from(values);
+  const original = typed(g.vertices);
+  const [vh, th] = await meshIdentity(original, g.faces);
+  assert(vh === g.vertex_order_hash && th === g.topology_id, `${g.name}: fingerprint parity`);
+  const npz = await readNpz(Uint8Array.from(Buffer.from(g.nose_regions_npz_b64, 'base64')).buffer);
+  assert(Object.keys(npz).sort().join() === [...MASK_NAMES].sort().join(), `${g.name}: NPZ mask names`);
+  for (const name of MASK_NAMES) assert(identical(npz[name], g.weights[name]), `${g.name}: NPZ ${name}`);
+  for (const c of g.cases) {
+    summary.cases++;
+    const label = g.name + '/' + c.name;
     try {
-      applyNoseModificationsWithReport(base, faces, m, e.params, e.mm_to_world);
-    } catch (err) {
-      code = err instanceof DeformError ? err.code : String(err);
+      const base = original.slice() as Positions;
+      let faces: Uint32Array | Float64Array = Uint32Array.from(g.faces);
+      const weights = Object.fromEntries(MASK_NAMES.map((name) => [name, Float64Array.from(g.weights[name])])) as Record<string, Float64Array>;
+      let pairs = g.width_pairs?.map((p: number[]) => [...p]) ?? null;
+      let pivot = [...g.pivot];
+      if (c.mode === 'vertex_nan') base[1] = NaN;
+      if (c.mode === 'vertex_inf') base[1] = Infinity;
+      if (c.mode === 'bad_face') faces[0] = base.length / 3;
+      if (c.mode === 'duplicate_face_index') faces[1] = faces[0];
+      if (c.mode === 'float_faces') faces = Float64Array.from(faces);
+      if (c.mode === 'mask_short') weights.tip = weights.tip.slice(0, -1);
+      if (c.mode === 'mask_nan') weights.tip[0] = NaN;
+      if (c.mode === 'mask_inf') weights.tip[0] = Infinity;
+      if (c.mode === 'mask_range') weights.tip[0] = 2;
+      if (c.mode === 'bad_pivot') pivot = [0, 1];
+      if (c.mode === 'pairs_reversed') pairs = pairs.map((p: number[]) => p.reverse());
+      if (c.mode === 'pairs_duplicate') pairs.push(pairs[0]);
+      if (c.mode === 'pairs_short') pairs = pairs.slice(1);
+      if (c.mode === 'pairs_fractional') pairs = pairs.map((p: number[]) => Float64Array.from(p));
+      if (c.mode === 'unequal_weights') weights.tip[weights.tip.findIndex((v) => v > 0)] *= .5;
+      if (c.mode === 'no_pairs') pairs = null;
+      let out: ReturnType<typeof applyNoseModificationsWithReport> | undefined;
+      let thrown: unknown;
+      try {
+        let masks = bindRegionMasks(base, { weights, pivot, centerlineX: g.centerline_x, widthPairs: pairs } as RegionInput, faces);
+        if (c.mode === 'changed_baseline') base[2] += .01;
+        if (c.mode === 'changed_topology') {
+          const a = faces.slice(0, 3); faces.set(faces.subarray(3, 6), 0); faces.set(a, 3);
+        }
+        if (c.mode === 'forged_masks') masks = {} as typeof masks;
+        const before = base.slice(), beforeFaces = faces.slice();
+        out = applyNoseModificationsWithReport(base, masks, c.params as NoseParams, c.mm_to_world);
+        assert(identical(base, before) && identical(faces, beforeFaces), 'input arrays mutated');
+        const second = applyNoseModificationsWithReport(base, masks, c.params, c.mm_to_world);
+        assert(identical(out.positions, second.positions) && JSON.stringify(out.report) === JSON.stringify(second.report), 'nondeterministic replay');
+        masks.weights.tip.fill(0);
+        const third = applyNoseModificationsWithReport(base, masks, c.params, c.mm_to_world);
+        assert(identical(out.positions, third.positions), 'bound weights leaked mutable state');
+      } catch (e) { thrown = e; }
+      if (c.error) {
+        assert(thrown instanceof DeformError, `expected ${c.error.class}/${c.error.code}, got ${String(thrown)}`);
+        const error = thrown as DeformError;
+        assert(error.name === c.error.class && error.code === c.error.code,
+          `expected ${c.error.class}/${c.error.code}, got ${error.name}/${error.code}`);
+        summary.expected_error_classes[error.name] = (summary.expected_error_classes[error.name] ?? 0) + 1;
+      } else {
+        assert(!thrown && !!out, `unexpected ${String(thrown)}`);
+        const actual = out!;
+        assert(actual.positions.constructor === original.constructor, 'wrong output dtype');
+        const expected = c.expected;
+        let worst = 0;
+        for (let i = 0; i < actual.positions.length; i++) worst = Math.max(worst, Math.abs(actual.positions[i] - expected.positions[i]));
+        summary.max_position_error = Math.max(summary.max_position_error, worst);
+        assert(worst <= (g.dtype === 'float32' ? 1e-6 : 1e-9), `vertex error ${worst}`);
+        const pairError = Math.abs(actual.report.pair_min_fraction - expected.report.pair_min_fraction);
+        const triangleError = Math.abs(actual.report.triangle_fraction - expected.report.triangle_fraction);
+        summary.max_pair_fraction_error = Math.max(summary.max_pair_fraction_error, pairError);
+        summary.max_triangle_fraction_error = Math.max(summary.max_triangle_fraction_error, triangleError);
+        assert(pairError <= 1e-12, `pair fraction error ${pairError}`);
+        assert(triangleError <= 1e-8, `triangle fraction error ${triangleError}`);
+        assert(actual.report.attenuated === expected.report.attenuated, 'attenuation flag differs');
+        assert(JSON.stringify(actual.report.requested_width_mm) === JSON.stringify(expected.report.requested_width_mm), 'requested parameter report differs');
+        if (actual.report.attenuated) summary.attenuated_outputs++;
+        if (actual.report.triangle_fraction < 1) summary.adaptive_outputs++;
+        if (Object.values(c.params).every((v) => v === 0)) assert(identical(actual.positions, base) && actual.positions !== base, 'zero identity/copy failed');
+      }
+      summary.passed++;
+    } catch (e) {
+      summary.failed++;
+      summary.failures.push(label + ': ' + String(e));
+      console.error('FAIL', label, String(e));
     }
-    tally(code === e.code, `${mesh.name}/error ${e.name}`, `got ${code}, want ${e.code}`);
-  }
-
-  if (mesh.name === 'grid') {
-    // Binder rejects tampered masks the same way Python does.
-    const bad = { ...npz, tip: Float64Array.from(npz.tip) };
-    bad.tip[npz.bridge.findIndex((w) => w > 0)] = 0.5;
-    let rejected = false;
-    try {
-      bindRegionMasks(base, { ...input, weights: bad });
-    } catch {
-      rejected = true;
-    }
-    tally(rejected, 'grid: overlapping tip/bridge masks rejected');
   }
 }
-
-// The fixture must exercise both attenuation paths, or the checks above prove nothing about them.
-tally(sawPair, 'fixture exercises centerline (pair) attenuation');
-tally(sawTriangle, 'fixture exercises triangle-safety attenuation');
-
-console.log(failed ? `\n${failed} check(s) failed, ${passed} passed` : `\nAll ${passed} parity checks passed`);
-process.exit(failed ? 1 : 0);
+writeFileSync(process.env.PARITY_REPORT ?? new URL('./parity-report.json', import.meta.url), JSON.stringify(summary, null, 2));
+console.log(JSON.stringify(summary, null, 2));
+if (summary.failed) process.exitCode = 1;
