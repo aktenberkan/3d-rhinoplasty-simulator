@@ -16,11 +16,12 @@ function ModelMetaCard() {
     ['Topoloji', model ? `${model.mesh.vertex_count.toLocaleString('tr-TR')} vertex` : 'Yerel model (mock)'],
     ['Doku Kaynağı', model?.texture.source === 'projected_user_photos' ? 'Foto UV' : model ? 'Yok' : 'Yerel doku (mock)'],
     ['Ölçek', !model ? 'mm (yerel model ölçeği)' : model.scale.mm_to_world ? 'mm (tahmini)' : 'Kalibre edilmedi • yalnızca rotasyon'],
+    ['Eksenler', 'Y yukarı • Z öne'],
   ];
   return (
     <div className="meta-card">
       <h4>
-        <span>Model Sözleşmesi</span> <span style={{ color: 'var(--primary)' }}>GLB</span>
+        <span>Model Bilgisi</span> <span style={{ color: 'var(--primary)' }}>GLB</span>
       </h4>
       {rows.map(([k, v]) => (
         <div className="meta-row" key={k}>

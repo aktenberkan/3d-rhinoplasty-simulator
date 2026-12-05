@@ -80,7 +80,6 @@ export function StudioPage({ edit }: { edit: EditedModel }) {
                   <Columns2 aria-hidden /> Öncesi / Sonrası
                 </button>
               </div>
-              <span className="coord-tag">RH_Y_UP_Z_FORWARD</span>
             </div>
           </div>
 
@@ -199,7 +198,7 @@ export function StudioPage({ edit }: { edit: EditedModel }) {
           </div>
         </div>
 
-        <ToolPanel bridge={bridge} deformError={deformError} safetyReport={safetyReport} onActivate={(cam) => goCamera(cam, true)} onSelect={setActiveTool} onCompare={() => setStep('compare')} />
+        <ToolPanel bridge={bridge} deformError={deformError} safetyReport={safetyReport} onActivate={(cam) => goCamera(cam, true)} onSelect={setActiveTool} onCompare={() => setStep('compare')} modelKind={source?.kind ?? 'api'} />
       </section>
 
       <ExportModal

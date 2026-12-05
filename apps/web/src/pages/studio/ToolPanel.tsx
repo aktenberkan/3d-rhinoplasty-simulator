@@ -1,4 +1,4 @@
-import { Camera, FlaskConical, GitCompareArrows, Info, Layers, Lock, RefreshCw, RotateCcw, Scale, TriangleAlert, Unplug } from 'lucide-react';
+import { Camera, FlaskConical, GitCompareArrows, Info, Lock, RefreshCw, RotateCcw, TriangleAlert, Unplug } from 'lucide-react';
 import { useState } from 'react';
 import { useSimulation } from '../../state/simulationStore';
 import {
@@ -18,6 +18,14 @@ import { PRESET_BY_KEY } from '../../three/cameraPresets';
 import type { DeformationBridge } from '../../three/DeformationBridge';
 import { AttenuationNote, DeformErrorNote } from '../../components/DeformNotes';
 import type { WidthSafetyReport } from '../../three/deform';
+import type { SourceKind } from '../../three/modelSource';
+
+/** Whose nose the sliders start from, by model kind. */
+const START_TEXT: Record<SourceKind, string> = {
+  api: 'kişinin kendi burnu',
+  template: 'şablon modelin burnu (kişiye özgü değil)',
+  demo: 'demo modelin burnu (sentetik)',
+};
 
 function ToolSlider({ tool, onActivate, onSelect, blocked }: {
   tool: ToolDef;
@@ -94,8 +102,11 @@ function ToolSlider({ tool, onActivate, onSelect, blocked }: {
   );
 }
 
+const HOW_IT_WORKS =
+  'Genişlik araçları sağ ve sol tarafa aynı anda, simetrik uygulanır. Her değişiklik orijinal modelden yeniden hesaplanır; değerler üst üste binmez.';
+
 /** Deck: "Kemer −8,3 mm: kemer alındı, burun sırtı düzleşti." */
-function ChangeCaption() {
+function ChangeCaption({ modelKind }: { modelKind: SourceKind }) {
   const { params, lastChanged } = useSimulation();
   const changed = TOOLS.filter((t) => params[t.key] !== 0);
   if (!changed.length) {
@@ -103,7 +114,7 @@ function ChangeCaption() {
       <div className="change-caption idle">
         <Info aria-hidden />
         <span>
-          <strong>Başlangıç:</strong> kişinin kendi burnu. Öncesi ve sonrası aynı.
+          <strong>Başlangıç:</strong> {START_TEXT[modelKind]}. Öncesi ve sonrası aynı.
         </span>
       </div>
     );
@@ -115,11 +126,11 @@ function ChangeCaption() {
       <Info aria-hidden />
       <span>
         <strong>
-          Talep: {tool.short} {formatValue(tool, v)}:
+          {tool.short} {formatValue(tool, v)}:
         </strong>{' '}
-        Geometrik sonuç görünümde kontrol edilmelidir; bu değer gerçekleşmiş ölçüm değildir.{' '}
-        <span style={{ color: 'var(--muted)' }}>
-          Kontrol: {PRESET_BY_KEY[tool.refCam].short}
+        {v < 0 ? tool.down : tool.up}.{' '}
+        <span className="caption-muted">
+          İstenen değerdir, ölçüm değildir; {PRESET_BY_KEY[tool.refCam].short} görünümünde kontrol edin
           {changed.length > 1 && ` • +${changed.length - 1} değişiklik daha`}.
         </span>
       </span>
@@ -134,6 +145,7 @@ export function ToolPanel({
   onActivate,
   onSelect,
   onCompare,
+  modelKind = 'api',
 }: {
   bridge: DeformationBridge;
   deformError: string | null;
@@ -142,6 +154,8 @@ export function ToolPanel({
   /** The focused tool (its region is tinted on the model); null when none. */
   onSelect?(key: ToolKey | null): void;
   onCompare(): void;
+  /** Model the sliders start from; only changes wording. */
+  modelKind?: SourceKind;
 }) {
   const { params, undo, reset, canUndo } = useSimulation();
   const [tab, setTab] = useState<'core' | 'bonus'>('core');
@@ -152,35 +166,37 @@ export function ToolPanel({
   return (
     <aside className="editor-card">
       <div className="editor-head">
-        <h3>Burun Düzenleme</h3>
+        <h3>
+          Burun Düzenleme
+          <span
+            className="info-dot"
+            tabIndex={0}
+            role="img"
+            aria-label={HOW_IT_WORKS}
+            title={HOW_IT_WORKS}
+          >
+            <Info aria-hidden />
+          </span>
+        </h3>
         <span className="active-mod-count">{modified} Değişiklik</span>
       </div>
 
       <div className="tool-tabs">
         <button className={'tab-btn' + (tab === 'core' ? ' active' : '')} onClick={() => setTab('core')}>
-          6 Temel Araç (Zorunlu)
+          6 Temel Araç
         </button>
         <button className={'tab-btn' + (tab === 'bonus' ? ' active' : '')} onClick={() => setTab('bonus')}>
           6 Ek Araç (Bonus)
         </button>
       </div>
 
-      <div className="anatomy-row">
-        <span
-          className="anatomy-badge"
-          title="Genişlik araçları sağ/sol eş vertex çiftlerine aynı anda uygulanır (FaceVerse symm eşlemesi)"
-        >
-          <Scale aria-hidden /> Eş vertex doğrulaması
-        </span>
-        <span className="anatomy-badge info" title="Her değişiklik orijinal modelden yeniden hesaplanır; değerler üst üste binmez">
-          <Layers aria-hidden /> Tabandan hesap
-        </span>
-        {nearCount > 0 && (
+      {nearCount > 0 && (
+        <div className="anatomy-row">
           <span className="anatomy-badge warn">
             <TriangleAlert aria-hidden /> {nearCount} araç sınırda
           </span>
-        )}
-      </div>
+        </div>
+      )}
 
       {(!bridge.available || bridge.source === 'mock') && (
         <div className={'bridge-note' + (bridge.source === 'mock' ? ' mock' : '')}>
@@ -193,7 +209,7 @@ export function ToolPanel({
       {tab === 'bonus' && (
         <div className="bridge-note">
           <Info aria-hidden />
-          <span>Ek araçlar ortak değişiklik sözleşmesinde (changes.schema.json) henüz yok; ayrı dosyada dışa aktarılır.</span>
+          <span>Ek araçlar şimdilik yalnızca arayüzde: modeli değiştirmez, değerleri ayrı bir dosyada dışa aktarılır.</span>
         </div>
       )}
 
@@ -212,7 +228,7 @@ export function ToolPanel({
       </div>
 
       <div className="editor-footer">
-        <ChangeCaption />
+        <ChangeCaption modelKind={modelKind} />
         <div className="undo-reset-row">
           <button className="action-sec-btn" onClick={undo} disabled={!canUndo}>
             <RotateCcw aria-hidden /> Geri Al (Undo)
