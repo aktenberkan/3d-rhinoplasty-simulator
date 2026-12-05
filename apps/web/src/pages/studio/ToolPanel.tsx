@@ -241,6 +241,8 @@ export function ToolPanel({
           <GitCompareArrows aria-hidden />
           <span>Öncesi / Sonrası Karşılaştır</span>
         </button>
+        {/* The sidebar (and its disclaimer) is collapsed on narrow screens; keep the notice visible. */}
+        <p className="panel-disclaimer">Estetik önizlemedir; gerçek cerrahi sonucu garanti etmez.</p>
       </div>
     </aside>
   );
