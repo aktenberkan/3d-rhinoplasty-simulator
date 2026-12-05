@@ -40,6 +40,7 @@ function ToolSlider({ tool, onActivate, onSelect, blocked }: {
   const safe = safeRange(tool);
   const pct = (x: number) => ((x - tool.min) / (tool.max - tool.min)) * 100;
   const cls = ['slider-item', v !== 0 && 'modified', near && 'near-limit', blocked && 'blocked'].filter(Boolean).join(' ');
+  const warnText = tool.safeNote ?? 'Aralığın ucunda: makul anatomi için referans görünümde kontrol edin.';
   const [editing, setEditing] = useState(false);
   const cancelled = useRef(false);
 
@@ -70,6 +71,11 @@ function ToolSlider({ tool, onActivate, onSelect, blocked }: {
     <div className={cls}>
       <div className="slider-top">
         <label htmlFor={'tool-' + tool.key}>{tool.label}</label>
+        {near && (
+          <span className="slider-warn-icon" tabIndex={0} role="img" aria-label={warnText} title={warnText}>
+            <TriangleAlert aria-hidden />
+          </span>
+        )}
         <span className="slider-ref-cam" title={`Referans görünüm: ${tool.refLabel}`}>
           <Camera aria-hidden /> {tool.refLabel}
         </span>
@@ -148,10 +154,6 @@ function ToolSlider({ tool, onActivate, onSelect, blocked }: {
           <span>{blocked}</span>
         </div>
       )}
-      <div className="slider-warn">
-        <TriangleAlert aria-hidden />
-        <span>{tool.safeNote ?? 'Aralığın ucunda: makul anatomi için referans görünümde kontrol edin.'}</span>
-      </div>
     </div>
   );
 }
@@ -165,7 +167,7 @@ function ChangeCaption({ modelKind }: { modelKind: SourceKind }) {
   const changed = TOOLS.filter((t) => params[t.key] !== 0);
   if (!changed.length) {
     return (
-      <div className="change-caption idle">
+      <div className="change-caption idle" title={`Başlangıç: ${START_TEXT[modelKind]}. Öncesi ve sonrası aynı.`}>
         <Info aria-hidden />
         <span>
           <strong>Başlangıç:</strong> {START_TEXT[modelKind]}. Öncesi ve sonrası aynı.
@@ -175,8 +177,10 @@ function ChangeCaption({ modelKind }: { modelKind: SourceKind }) {
   }
   const tool = lastChanged && params[lastChanged] !== 0 ? TOOL_BY_KEY[lastChanged] : changed[changed.length - 1];
   const v = params[tool.key];
+  const more = changed.length > 1 ? ` • +${changed.length - 1} değişiklik daha` : '';
+  const full = `${tool.short} ${formatValue(tool, v)}: ${v < 0 ? tool.down : tool.up}. İstenen değerdir, ölçüm değildir; ${PRESET_BY_KEY[tool.refCam].short} görünümünde kontrol edin${more}.`;
   return (
-    <div className="change-caption">
+    <div className="change-caption" title={full}>
       <Info aria-hidden />
       <span>
         <strong>
@@ -184,8 +188,7 @@ function ChangeCaption({ modelKind }: { modelKind: SourceKind }) {
         </strong>{' '}
         {v < 0 ? tool.down : tool.up}.{' '}
         <span className="caption-muted">
-          İstenen değerdir, ölçüm değildir; {PRESET_BY_KEY[tool.refCam].short} görünümünde kontrol edin
-          {changed.length > 1 && ` • +${changed.length - 1} değişiklik daha`}.
+          İstenen değerdir, ölçüm değildir; {PRESET_BY_KEY[tool.refCam].short} görünümünde kontrol edin{more}.
         </span>
       </span>
     </div>
@@ -247,7 +250,14 @@ export function ToolPanel({
             <Info aria-hidden />
           </span>
         </h3>
-        <span className="active-mod-count">{modified} Değişiklik</span>
+        <span className="editor-head-chips">
+          {nearCount > 0 && (
+            <span className="anatomy-badge warn" title="Önerilen aralığın dışına çıkan araç sayısı">
+              <TriangleAlert aria-hidden /> {nearCount} sınırda
+            </span>
+          )}
+          <span className="active-mod-count">{modified} Değişiklik</span>
+        </span>
       </div>
 
       <div className="tool-tabs">
@@ -260,14 +270,6 @@ export function ToolPanel({
           {modifiedIn(BONUS_KEYS) > 0 && <span className="tab-count">{modifiedIn(BONUS_KEYS)}</span>}
         </button>
       </div>
-
-      {nearCount > 0 && (
-        <div className="anatomy-row">
-          <span className="anatomy-badge warn">
-            <TriangleAlert aria-hidden /> {nearCount} araç sınırda
-          </span>
-        </div>
-      )}
 
       {(!bridge.available || bridge.source === 'mock') && (
         <div className={'bridge-note' + (bridge.source === 'mock' ? ' mock' : '')}>

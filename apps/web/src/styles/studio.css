@@ -652,16 +652,6 @@ input[type="range"] {
 
 .slider-item.near-limit { border-color: #FCD34D; background: #FFFCF0; }
 .slider-item.near-limit .slider-val-badge { background: var(--warning-bg); color: #92400E; }
-.slider-warn {
-  display: none;
-  margin-top: 6px;
-  font-size: 10.5px;
-  line-height: 1.4;
-  color: #92400E;
-  gap: 5px;
-  align-items: flex-start;
-}
-.slider-item.near-limit .slider-warn { display: flex; }
 .slider-safe-band {
   position: relative;
   height: 3px;
@@ -937,4 +927,32 @@ button.slider-val-badge:disabled { cursor: not-allowed; }
 /* Readability: the smallest studio texts one step larger (colours unchanged). */
 .slider-limit { font-size: 10.5px; }
 .slider-ref-cam { font-size: 10.5px; }
-.slider-blocked, .slider-warn, .bridge-note, .demo-pill, .anatomy-badge { font-size: 11px; }
+.slider-blocked, .bridge-note, .demo-pill, .anatomy-badge { font-size: 11px; }
+
+/* Compact panel: all six sliders visible from ~680 px viewport height. */
+.editor-head { padding-bottom: 10px; gap: 8px; }
+.editor-head-chips { display: inline-flex; align-items: center; gap: 6px; }
+.editor-head-chips .anatomy-badge { padding: 3px 7px; }
+.tool-tabs { margin: 10px 0; }
+.tab-btn { padding: 6px 8px; }
+.slider-item { padding: 6px 10px 7px; }
+.slider-top { margin-bottom: 2px; }
+.slider-val-badge { padding: 2px 7px; }
+.slider-warn-icon { display: inline-grid; place-items: center; color: var(--warning); font-size: 12px; cursor: help; flex: none; }
+.editor-footer { margin-top: 10px; padding-top: 10px; gap: 7px; }
+.change-caption { padding: 7px 10px; align-items: center; }
+.change-caption > span { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.change-caption svg { margin-top: 0; }
+.action-sec-btn { padding: 7px 10px; }
+.compare-cta { padding: 10px 14px; }
+
+/* Short laptop windows (two-column layout only): tighter shell so all six sliders still fit.
+   The caption is dropped here; the value badges carry the same numbers. */
+@media (max-height: 760px) and (min-width: 821px) {
+  .topbar { height: 60px; min-height: 60px; }
+  .studio-workspace { height: calc(100vh - 60px - 16px); padding-top: 12px; }
+  .editor-card { padding: 12px 14px; }
+  .viewer-card { padding: 12px; }
+  .change-caption { display: none; }
+  .tool-tabs { margin: 8px 0; }
+}

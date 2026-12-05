@@ -137,7 +137,6 @@
 :root[data-theme='dark'] .slider-item.modified { background: #11292C; border-color: var(--primary); }
 :root[data-theme='dark'] .slider-item.near-limit { background: #241E12; border-color: #7A5B1E; }
 :root[data-theme='dark'] .slider-item.near-limit .slider-val-badge { background: var(--warning-bg); color: var(--warning-text); }
-:root[data-theme='dark'] .slider-warn,
 :root[data-theme='dark'] .export-row .why,
 :root[data-theme='dark'] .demo-note,
 :root[data-theme='dark'] .nominal-tag { color: var(--warning-text); }
