@@ -54,7 +54,7 @@ async function loadApiBridge(result: ReconstructionResult, baseline: BaselineMes
     centerlineX: regions.centerline_x,
     widthPairs: regions.width_pairs ?? null,
   });
-  return createLocalBridge(masks, result.model?.scale.mm_to_world ?? null, 'api');
+  return createLocalBridge(masks, baseline.index, result.model?.scale.mm_to_world ?? null, 'api');
 }
 
 /** Builds the bridge once the baseline mesh is loaded: demo masks in mock mode, artifacts in API mode. */
@@ -72,7 +72,10 @@ export function useDeformationBridge(
     }
     if (isDemo) {
       try {
-        setBridge(createLocalBridge(bindRegionMasks(baseline.positions, createDemoRegions(baseline.positions)), DEMO_MM_TO_WORLD, 'mock'));
+        if (!baseline.index) throw new Error('demo model is not indexed');
+        setBridge(
+          createLocalBridge(bindRegionMasks(baseline.positions, createDemoRegions(baseline.positions)), baseline.index, DEMO_MM_TO_WORLD, 'mock'),
+        );
       } catch (e) {
         setBridge(pendingBridge('Demo maskeleri bağlanamadı: ' + (e as Error).message));
       }

@@ -1,4 +1,4 @@
-import { ArrowRight, Box, Circle, CircleAlert, CircleCheck, CircleX, Expand, FlaskConical, FolderOpen, Image as ImageIcon, LoaderCircle, SkipForward, Star, TriangleAlert, UserCheck, Video, WandSparkles, X, type LucideIcon } from 'lucide-react';
+import { ArrowLeftRight, ArrowRight, Box, Circle, CircleAlert, CircleCheck, CircleX, Expand, FlaskConical, FolderOpen, Image as ImageIcon, LoaderCircle, SkipForward, Star, TriangleAlert, UserCheck, Video, WandSparkles, X, type LucideIcon } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, type DragEvent } from 'react';
 import { API_MODE } from '../../api/client';
 import { useSimulation } from '../../state/simulationStore';
@@ -9,6 +9,7 @@ import {
   REQUIRED,
   SLOT_LABEL,
   demoPortrait,
+  hasAngleHint,
   pickSlot,
   validateFile,
   type SlotItem,
@@ -18,7 +19,7 @@ import {
 import { useReconstructionJob } from './useReconstructionJob';
 import '../../styles/upload.css';
 
-type Banner = { type: 'info' | 'error'; text: string } | null;
+type Banner = { type: 'info' | 'warn' | 'error'; text: string } | null;
 
 const STAGES: Array<{ state: JobState; label: string; pct: number }> = [
   { state: 'validating', label: '1. Dosya ve görüntü doğrulama', pct: 10 },
@@ -33,6 +34,15 @@ const DEMO: Record<'front' | 'right_45' | 'left_45', [string, string]> = {
   left_45: ['SOL -45°', 'demo_sol_45.png'],
 };
 
+/** Per-angle controls for the three required rows (pick / drop into this angle, swap angles). */
+interface SlotControls {
+  slot: SlotKey;
+  disabled: boolean;
+  onPick(): void;
+  onDropFile(file: File): void;
+  onMove(to: SlotKey): void;
+}
+
 function AttachmentRow({
   item,
   title,
@@ -41,6 +51,7 @@ function AttachmentRow({
   okBadge,
   icon: Icon,
   onRemove,
+  controls,
 }: {
   item?: SlotItem;
   title: string;
@@ -49,18 +60,61 @@ function AttachmentRow({
   okBadge: string;
   icon: LucideIcon;
   onRemove(): void;
+  controls?: SlotControls;
 }) {
+  const [over, setOver] = useState(false);
   const status = item?.status;
+  const dropProps = controls && !controls.disabled
+    ? {
+        onDragOver: (e: DragEvent) => {
+          e.preventDefault();
+          e.stopPropagation();
+          setOver(true);
+        },
+        onDragLeave: () => setOver(false),
+        onDrop: (e: DragEvent) => {
+          e.preventDefault();
+          e.stopPropagation();
+          setOver(false);
+          const file = e.dataTransfer.files[0];
+          if (file) controls.onDropFile(file);
+        },
+      }
+    : {};
   return (
-    <div className={'att-row' + (status ? ' ' + status : '')}>
+    <div className={'att-row' + (status ? ' ' + status : '') + (controls ? ' slot' : '') + (over ? ' drop-over' : '')} {...dropProps}>
       <div className="att-thumb">
-        {item?.previewUrl ? <img src={item.previewUrl} alt={title} style={{ display: 'block' }} /> : <Icon aria-hidden />}
+        {item?.previewUrl ? <img src={item.previewUrl} alt={`${title} önizleme`} style={{ display: 'block' }} /> : <Icon aria-hidden />}
       </div>
       <div className="att-meta">
         <div className="att-title">{title}</div>
         <div className="att-sub" title={item?.error ?? item?.name}>
-          {!item ? emptyText : status === 'ok' ? `${item.name} • Doğrulandı ✓` : item.error}
+          {!item ? emptyText : status === 'ok' ? `${item.name} • Dosya uygun` : item.error}
         </div>
+        {controls && (
+          <div className="att-tools">
+            <button type="button" className="att-pick" disabled={controls.disabled} onClick={controls.onPick}>
+              <FolderOpen aria-hidden /> {item ? 'Değiştir' : 'Seç'}
+            </button>
+            {item && (
+              <label className="att-move" title="Fotoğraf yanlış açıdaysa doğru açıyı seçin; iki açının fotoğrafı yer değiştirir">
+                <ArrowLeftRight aria-hidden />
+                <select
+                  value={controls.slot}
+                  disabled={controls.disabled}
+                  aria-label={`${title} fotoğrafının açısı`}
+                  onChange={(e) => controls.onMove(e.target.value as SlotKey)}
+                >
+                  {REQUIRED.map((k) => (
+                    <option key={k} value={k}>
+                      {SLOT_LABEL[k]}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+          </div>
+        )}
       </div>
       <div className="att-actions">
         <span className="att-badge">{!item ? badge : status === 'ok' ? okBadge : 'Hatalı'}</span>
@@ -120,16 +174,19 @@ export function UploadPage() {
     }
   };
 
-  const addFiles = async (list: FileList | File[]) => {
+  /** target = the angle row the file was dropped on / picked for; otherwise chosen from the name. */
+  const addFiles = async (list: FileList | File[], target?: SlotKey) => {
     if (busy) return;
-    for (const file of Array.from(list)) {
+    const files = Array.from(list);
+    let guessed = 0;
+    for (const file of target ? files.slice(0, 1) : files) {
       // Not a photo or video at all: reject without occupying a slot.
       if (!file.type.startsWith('image/') && !file.type.startsWith('video/')) {
         ring.current?.shake();
         setBanner({ type: 'error', text: `"${file.name}" desteklenmiyor. JPEG/PNG fotoğraf veya MP4 video yükleyin.` });
         continue;
       }
-      const slot = pickSlot(file, slotsRef.current);
+      const slot = target ?? pickSlot(file, slotsRef.current);
       if (!slot) {
         ring.current?.shake();
         setBanner({ type: 'error', text: `"${file.name}" için boş yer yok. Önce sağdaki listeden bir girdiyi kaldırın.` });
@@ -148,10 +205,45 @@ export function UploadPage() {
       if (error) {
         ring.current?.shake();
         setBanner({ type: 'error', text: `${SLOT_LABEL[slot]}: ${error}` });
-      } else {
+      } else if (!target && isImage && !hasAngleHint(file.name)) {
+        guessed++;
+        setBanner({
+          type: 'warn',
+          text:
+            guessed > 1
+              ? `${guessed} fotoğrafın adında açı bilgisi yok; sırayla yerleştirildi. Sağdaki önizlemelerden açıları kontrol edin, yanlışsa açı menüsünden değiştirin.`
+              : `"${file.name}" adında açı bilgisi yok; ${SLOT_LABEL[slot]} olarak yerleştirildi. Önizlemeden kontrol edin.`,
+        });
+      } else if (!guessed) {
         setBanner({ type: 'info', text: `"${file.name}" → ${SLOT_LABEL[slot]} olarak eklendi.` });
       }
     }
+  };
+
+  /** Move a photo to another required angle; whatever was there takes its place (swap). */
+  const moveSlot = (from: SlotKey, to: SlotKey) => {
+    if (busy || from === to) return;
+    const cur = slotsRef.current;
+    const next: Slots = { ...cur, [to]: cur[from], [from]: cur[to] };
+    if (!next[from]) delete next[from];
+    if (!next[to]) delete next[to];
+    // Preview URLs move with their items, so nothing is revoked here.
+    slotsRef.current = next;
+    setSlots(next);
+    setLastUpdated(next[to]?.status === 'ok' ? to : null);
+    inputsChanged();
+    setBanner({
+      type: 'info',
+      text: cur[to] ? `${SLOT_LABEL[from]} ↔ ${SLOT_LABEL[to]} fotoğrafları yer değiştirdi.` : `Fotoğraf ${SLOT_LABEL[to]} açısına taşındı.`,
+    });
+  };
+
+  // One hidden input serves the dropzone (any angle) and each row (that angle only).
+  const pickTarget = useRef<SlotKey | undefined>(undefined);
+  const openPicker = (target?: SlotKey) => {
+    pickTarget.current = target;
+    if (input.current) input.current.multiple = !target;
+    input.current?.click();
   };
 
   const remove = (keys: SlotKey[]) => {
@@ -277,14 +369,15 @@ export function UploadPage() {
             multiple
             hidden
             onChange={(e) => {
-              if (e.target.files) void addFiles(e.target.files);
+              if (e.target.files) void addFiles(e.target.files, pickTarget.current);
               e.target.value = '';
+              pickTarget.current = undefined;
             }}
           />
 
           <div
             className={'unified-dropzone' + (dragOver ? ' dragover' : '') + (allOk ? ' all-complete' : '')}
-            onClick={() => input.current?.click()}
+            onClick={() => openPicker()}
             onDragOver={(e) => {
               e.preventDefault();
               setDragOver(true);
@@ -303,7 +396,7 @@ export function UploadPage() {
             <p>
               Yüklediğiniz her açı (<strong>Ön 0°</strong>, <strong>Sağ +45°</strong>, <strong>Sol -45°</strong>) yukarıdaki 3D
               tarama halkasının ilgili bölgesini ve sağdaki listeyi otomatik doldurur. Dosya adında <em>on / sag / sol / profil</em>{' '}
-              geçerse doğru açıya yerleşir.
+              geçerse doğru açıya yerleşir; geçmiyorsa fotoğrafı sağdaki listede ilgili açının satırına bırakın.
             </p>
 
             <div className="drop-cta-row">
@@ -312,7 +405,7 @@ export function UploadPage() {
                 className="select-files-btn"
                 onClick={(e) => {
                   e.stopPropagation();
-                  input.current?.click();
+                  openPicker();
                 }}
               >
                 <FolderOpen aria-hidden /> Dosya Seç (Çoklu Seçim)
@@ -321,7 +414,7 @@ export function UploadPage() {
 
             {banner && (
               <div className={`validation-banner ${banner.type}`}>
-                {banner.type === 'error' ? <TriangleAlert aria-hidden /> : <CircleCheck aria-hidden />}
+                {banner.type === 'info' ? <CircleCheck aria-hidden /> : <TriangleAlert aria-hidden />}
                 <span>{banner.text}</span>
               </div>
             )}
@@ -329,8 +422,8 @@ export function UploadPage() {
 
           <div className="guide-optional-bar">
             <span>
-              <Star aria-hidden /> <strong>İsteğe Bağlı Ekler:</strong> Sağ/Sol Profil (±90°) fotoğrafları burun
-              profilini netleştirir.
+              <Star aria-hidden /> <strong>İsteğe Bağlı Ekler:</strong> Sağ/Sol Profil (±90°) fotoğrafları gönderilir;
+              rekonstrüksiyonda kullanılıp kullanılmadığı sunucu sonucuna bağlıdır.
             </span>
             <span>
               <strong>5–10 sn Dönüş Videosu (MP4, +5 Bonus Puan)</strong>
@@ -345,6 +438,10 @@ export function UploadPage() {
           </div>
 
           <div className="attachment-group-label">Zorunlu Açılar</div>
+          <p className="attachment-hint">
+            Önizlemelerin doğru açıda olduğunu kontrol edin. Uygulama yalnızca dosyayı denetler; açıyı model oluşturulurken
+            yapay zekâ doğrular.
+          </p>
           <div className="attachment-list">
             {REQUIRED.map((k) => (
               <AttachmentRow
@@ -356,6 +453,13 @@ export function UploadPage() {
                 okBadge="Hazır ✓"
                 icon={ImageIcon}
                 onRemove={() => remove([k])}
+                controls={{
+                  slot: k,
+                  disabled: busy,
+                  onPick: () => openPicker(k),
+                  onDropFile: (f) => void addFiles([f], k),
+                  onMove: (to) => moveSlot(k, to),
+                }}
               />
             ))}
           </div>
@@ -376,7 +480,7 @@ export function UploadPage() {
               title="Sağ / Sol Profil (±90°)"
               emptyText="İsteğe bağlı profil netleştirme"
               badge="0 / 2"
-              okBadge={`${profiles.length} / 2 ✓`}
+              okBadge={`${profiles.length} / 2 eklendi`}
               icon={UserCheck}
               onRemove={() => remove(PROFILES)}
             />
@@ -385,7 +489,7 @@ export function UploadPage() {
               title={SLOT_LABEL.video}
               emptyText="Eklenirse +5 bonus puan"
               badge="+5 Bonus"
-              okBadge="+5 Aktif ✓"
+              okBadge="Eklendi ✓"
               icon={Video}
               onRemove={() => remove(['video'])}
             />

@@ -4,6 +4,8 @@ import { API_MODE, fileUrl } from '../../api/client';
 import { useSimulation } from '../../state/simulationStore';
 import { BONUS_KEYS, CORE_KEYS } from '../../studio/tools';
 import type { ModelArtifact } from '../../types/contracts';
+import { attenuationSummary, describeDeformError } from '../../components/DeformNotes';
+import type { DeformReport } from '../../three/deform';
 import type { DeformationBridge } from '../../three/DeformationBridge';
 import { downloadBytes, exportModifiedGlb } from '../../three/exportGlb';
 import { sha256Hex, type ModelSource } from '../../three/modelSource';
@@ -83,6 +85,7 @@ export function ExportModal({
   source,
   afterPositions,
   deformError,
+  deformReport,
 }: {
   open: boolean;
   onClose(): void;
@@ -90,6 +93,7 @@ export function ExportModal({
   source: ModelSource | null;
   afterPositions: Float32Array | null;
   deformError: string | null;
+  deformReport: DeformReport | null;
 }) {
   const { result, params } = useSimulation();
   const [orig, setOrig] = useState<GlbState>({ busy: false });
@@ -141,8 +145,9 @@ export function ExportModal({
     : !bridge.available
       ? 'Burun maskeleri bağlanmadı: ' + bridge.reason
       : deformError
-        ? 'Deformasyon hatası: ' + deformError
+        ? describeDeformError(deformError).text
         : null;
+  const attenuated = attenuationSummary(deformReport);
 
   return (
     <div className="modal-backdrop open" onClick={(e) => e.target === e.currentTarget && onClose()}>
@@ -179,7 +184,20 @@ export function ExportModal({
           <Row
             title={demo ? 'Düzenlenmiş Model (Demo model)' : 'Düzenlenmiş 3D Kafa Modeli'}
             chip={prefix + 'modified.glb'}
-            desc={modBlock ? <span className="why">{modBlock}</span> : <Status state={mod} idle="Güncel 6 araç değeri uygulanmış, doku gömülü GLB" />}
+            desc={
+              modBlock ? (
+                <span className="why">{modBlock}</span>
+              ) : (
+                <>
+                  <Status state={mod} idle="Güncel 6 araç değeri uygulanmış, doku gömülü GLB" />
+                  {attenuated && (
+                    <span className="why">
+                      Mesh güvenliği için istenen değişiklik azaltıldı ({attenuated}); GLB, modelde gösterilen azaltılmış hâli içerir.
+                    </span>
+                  )}
+                </>
+              )
+            }
           >
             <button className="dl-btn" onClick={downloadModified} disabled={!!modBlock || mod.busy} title={modBlock ?? undefined}>
               {mod.busy ? <LoaderCircle className="spin" aria-hidden /> : <Download aria-hidden />} GLB
@@ -191,7 +209,16 @@ export function ExportModal({
           </Row>
 
           <div className="export-group-label">Değişiklik Kaydı</div>
-          <Row title="Değişiklik Parametreleri" chip="modifications.json" desc="Ortak sözleşme (changes.schema.json): 6 temel araç, ölçek ve eksen">
+          <Row
+            title="Değişiklik Parametreleri"
+            chip="modifications.json"
+            desc={
+              <>
+                Ortak sözleşme (changes.schema.json): 6 temel araç, ölçek ve eksen
+                {attenuated && <span className="why">Dosyadaki değerler istenen (nominal) değerlerdir; uygulanan genişlik değişimi daha küçüktür.</span>}
+              </>
+            }
+          >
             <button className="dl-btn" onClick={() => downloadJson(buildModifications(model, params, new Date().toISOString()), 'modifications.json')}>
               <Code aria-hidden /> JSON İndir
             </button>

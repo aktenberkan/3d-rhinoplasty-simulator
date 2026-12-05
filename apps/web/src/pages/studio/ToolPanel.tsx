@@ -15,6 +15,8 @@ import {
 } from '../../studio/tools';
 import type { CameraKey } from '../../three/cameraPresets';
 import { PRESET_BY_KEY } from '../../three/cameraPresets';
+import { AttenuationNote, DeformErrorNote } from '../../components/DeformNotes';
+import type { DeformReport } from '../../three/deform';
 import type { DeformationBridge } from '../../three/DeformationBridge';
 
 function ToolSlider({ tool, onActivate, blocked }: { tool: ToolDef; onActivate(cam: CameraKey): void; blocked: string | null }) {
@@ -120,11 +122,13 @@ function ChangeCaption() {
 export function ToolPanel({
   bridge,
   deformError,
+  deformReport,
   onActivate,
   onCompare,
 }: {
   bridge: DeformationBridge;
   deformError: string | null;
+  deformReport: DeformReport | null;
   onActivate(cam: CameraKey): void;
   onCompare(): void;
 }) {
@@ -173,12 +177,8 @@ export function ToolPanel({
           <span>{bridge.reason}</span>
         </div>
       )}
-      {deformError && (
-        <div className="bridge-note error">
-          <TriangleAlert aria-hidden />
-          <span>Deformasyon uygulanamadı, orijinal gösteriliyor ({deformError}).</span>
-        </div>
-      )}
+      <DeformErrorNote error={deformError} />
+      <AttenuationNote report={deformReport} />
       {tab === 'bonus' && (
         <div className="bridge-note">
           <Info aria-hidden />

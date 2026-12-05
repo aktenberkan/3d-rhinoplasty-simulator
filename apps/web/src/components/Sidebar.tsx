@@ -15,7 +15,7 @@ function ModelMetaCard() {
     ['Denek Kodu', model?.subject_id ?? 'K1 (mock)'],
     ['Topoloji', model ? `${model.mesh.vertex_count.toLocaleString('tr-TR')} vertex` : 'Demo model (sentetik)'],
     ['Doku Kaynağı', model?.texture.source === 'projected_user_photos' ? 'Foto UV' : model ? 'Yok' : 'Demo doku (sentetik)'],
-    ['Ölçek', model?.scale.mm_to_world ? 'mm (tahmini)' : 'mm • kalibrasyon bekliyor'],
+    ['Ölçek', !model ? 'mm (demo ölçeği)' : model.scale.mm_to_world ? 'mm (tahmini)' : 'Kalibre edilmedi • yalnızca rotasyon'],
   ];
   return (
     <div className="meta-card">

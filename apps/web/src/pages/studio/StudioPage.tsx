@@ -20,7 +20,7 @@ export function StudioPage({ edit }: { edit: EditedModel }) {
   const [exportOpen, setExportOpen] = useState(false);
   const toastTimer = useRef<ReturnType<typeof setTimeout>>();
 
-  const { model, source, isDemo, bridge, afterPositions, deformError } = edit;
+  const { model, source, isDemo, bridge, afterPositions, deformError, deformReport } = edit;
 
   const goCamera = (key: CameraKey, announce: boolean) => {
     setCamera((c) => ({ value: key, nonce: c.nonce + 1 }));
@@ -181,12 +181,17 @@ export function StudioPage({ edit }: { edit: EditedModel }) {
               ))}
             </div>
             <span className="scale-note">
-              <Ruler aria-hidden /> Birimler: mm (tahmini)
+              <Ruler aria-hidden />{' '}
+              {bridge.source === 'api' && bridge.mmToWorld === null
+                ? 'Ölçek kalibre edilmedi: yalnızca rotasyon (°)'
+                : isDemo
+                  ? 'Birimler: mm (demo ölçeği)'
+                  : 'Birimler: mm (tahmini)'}
             </span>
           </div>
         </div>
 
-        <ToolPanel bridge={bridge} deformError={deformError} onActivate={(cam) => goCamera(cam, true)} onCompare={() => setStep('compare')} />
+        <ToolPanel bridge={bridge} deformError={deformError} deformReport={deformReport} onActivate={(cam) => goCamera(cam, true)} onCompare={() => setStep('compare')} />
       </section>
 
       <ExportModal
@@ -196,6 +201,7 @@ export function StudioPage({ edit }: { edit: EditedModel }) {
         source={source}
         afterPositions={afterPositions}
         deformError={deformError}
+        deformReport={deformReport}
       />
     </>
   );

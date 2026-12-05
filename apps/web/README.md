@@ -23,8 +23,68 @@ Screens are ported from the PRO SICHT HTML designs: `01c-yukleme.html` → `src/
 
 ## Testing against the local API (no AI)
 
-Run the backend from the repo root (`python -m uvicorn services.api.main:app --host 127.0.0.1 --port 8000`), then `npm run dev` with `VITE_API_MODE=api`. Without an injected adapter `/health` reports `adapter_available: false` and jobs fail with `adapter_unavailable`, which the UI shows as such (it never falls back to the demo model). Use only consented or synthetic photos; uploads stay on this machine.
+Run the backend from the repo root, allowing both dev ports:
+
+```bash
+NOSE_ALLOWED_ORIGINS=http://localhost:5173,http://localhost:5174 python -m uvicorn services.api.main:app --host 127.0.0.1 --port 8000
+```
+
+Then start the frontend in API mode, either with `VITE_API_MODE=api` in `.env.local`, or side by side with the mock build using a local `apps/web/.env.api` (gitignored; same two variables) and `npm run dev -- --mode api --port 5174`.
+
+Without an injected adapter `/health` reports `adapter_available: false` and jobs fail with `adapter_unavailable`, which the UI shows as such. API mode never falls back to the demo model. Use only consented or synthetic photos; uploads stay on this machine, and the frontend keeps them in memory only (object URLs are revoked, nothing goes to local/session storage).
+
+Polling: `GET /jobs/{id}` every 800 ms, one request at a time. Network drops, 409 and 5xx are retried up to 4 times with a growing pause; other errors (404, 4xx contract errors) end the job with the server's message. The upload `POST` is never retried, so it cannot create a second job.
+
+Optional profile photos and the video are sent when present. The result contract does not report whether the reconstruction used them, so the UI only says "eklendi" and never claims they improved the model.
+
+## Scale policy
+
+The five mm tools need `model.scale.mm_to_world` (world units per millimetre).
+
+- API mode with `mm_to_world: null` (the current backend): the five mm sliders are disabled with a Turkish explanation, and the deformation refuses nonzero mm values with `scale_unavailable`. `tip_rotation_deg` is unit-free and stays usable. The frontend never invents a coefficient and never assumes FaceVerse units are millimetres.
+- Mock mode: the synthetic demo head is built in mm and stored in metres, so `DEMO_MM_TO_WORLD = 0.001`. The UI labels it "demo ölçeği".
+- `TEST_SCALE = 0.1` in the parity fixture is test-only and never production calibration.
+
+## Deformation and width safety
+
+`src/three/deform.ts` is a TypeScript port of `geometry/deform.py` (current reference: `origin/fix/width-deformation-safety @ 9f3a625`). Every change is recomputed from the immutable baseline with all six values; vertex order, faces and UVs never change.
+
+Width tools (`tip_width_mm`, `alar_width_mm`, `bridge_width_mm`) are nominal requests. Two safety stages can reduce them, and the result carries a report (`applyNoseModificationsWithReport`):
+
+- `pair_min_fraction`: each left/right pair narrows by at most 80 % of its distance to the centerline (`CENTERLINE_RESERVE = 0.2`), approached smoothly with `tanh`.
+- `triangle_fraction`: one common factor, found by bisection, keeps every triangle within the quality floors (projected area ≥ 0.2 of the baseline, edges within 0.25–4×, shape ratio ≥ 0.2).
+- `attenuated`: true when either stage reduced the request.
+
+When `attenuated` is true, the studio, the compare summary and the export dialog show "Mesh güvenliği için istenen değişiklik azaltıldı" with the ratios, and mark width values as "istenen". `modifications.json` keeps the nominal values (the shared contract has no field for the report). The UI never claims the exact millimetres were applied.
+
+Errors use the Python codes:
+
+- `scale_unavailable`: nonzero mm values while `mm_to_world` is null.
+- `symmetry_unavailable`: width values without verified `width_pairs`.
+- `unsafe_deformation`: a degenerate baseline, or non-width changes (hump, projection, rotation) that would break triangles. Width attenuation cannot repair those.
+
+On any error the "after" mesh equals the original, and the UI says so in Turkish.
+
+On the synthetic demo head (62k vertices, 123k triangles) one recomputation takes about 15–25 ms in Chrome.
 
 ## Deformation parity
 
-`src/three/deform.ts` is a TypeScript port of `geometry/deform.py`. `npm run parity` builds a synthetic fixture with the Python code and checks the port against it; rerun it whenever `deform.py` changes.
+```bash
+npm run parity
+```
+
+`make_fixture.py` loads `geometry/{__init__,nose_regions,deform}.py` from `DEFORM_REF` (default `origin/fix/width-deformation-safety`; `DEFORM_REF=worktree` uses the checkout), records the commit SHA, and writes a synthetic fixture (`fixture.json`, gitignored) on four meshes:
+
+- a grid: each tool at its limits, rotation ±15 with a null scale, a mixed case, and the scale and symmetry errors;
+- the Python test width mesh: all 27 width-limit combinations at `TEST_SCALE`, width with hump, and an unsafe rotation;
+- an adversarial mesh where triangle safety must attenuate;
+- a degenerate mesh.
+
+`check.ts` compares the TypeScript positions (≤ 1e-6) and reports with Python. It also checks mesh hashes, triangle quality, exact identity at zero, error codes and tampered-mask rejection. It fails if the fixture stops exercising either attenuation path. Rerun it whenever `deform.py` changes.
+
+## Limitations
+
+- Not tested with a real FaceVerse reconstruction (the AI backend needs CUDA). API mode was checked only up to `adapter_unavailable`.
+- With the current null scale, real models offer only tip rotation until Person 1/3 publish a calibrated `mm_to_world`.
+- The six bonus tools are UI-only: they are exported separately (`bonus_tools.json`) and do not deform the mesh.
+- The simulation is an aesthetic preview, not a surgical outcome guarantee.

@@ -5,6 +5,7 @@ import { ArrowLeftRight, Columns2, FileOutput, FlaskConical, Grid2x2, Link2, Pri
 import { useCallback, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 import { Topbar } from '../../components/Topbar';
 import { ViewerErrorBoundary, ViewerOverlay } from '../../components/ViewerStatus';
+import { AttenuationNote, DeformErrorNote, attenuationSummary } from '../../components/DeformNotes';
 import { useSimulation } from '../../state/simulationStore';
 import { CORE_KEYS, TOOL_BY_KEY, formatValue } from '../../studio/tools';
 import { CAMERA_PRESETS, PRESET_BY_KEY, type CameraKey } from '../../three/cameraPresets';
@@ -76,7 +77,7 @@ function CurtainDivider({ value, onChange }: { value: number; onChange(v: number
 
 export function ComparePage({ edit }: { edit: EditedModel }) {
   const { params, setStep } = useSimulation();
-  const { model, source, isDemo, bridge, afterPositions, deformError } = edit;
+  const { model, source, isDemo, bridge, afterPositions, deformError, deformReport } = edit;
   const [mode, setMode] = useState<Mode>('sbs');
   const [camera, setCamera] = useState<Request<CameraKey>>({ value: 'front', nonce: 1 });
   const [curtain, setCurtain] = useState(0.5);
@@ -87,7 +88,10 @@ export function ComparePage({ edit }: { edit: EditedModel }) {
 
   // Only the six contract tools change the mesh, so only they are listed as applied.
   const changed = CORE_KEYS.filter((k) => params[k] !== 0);
-  const simulated = afterPositions !== null;
+  // A zero parameter set reproduces the baseline exactly, so it is not labelled as a simulation.
+  const simulated = afterPositions !== null && changed.length > 0;
+  const attenuated = attenuationSummary(deformReport) !== null;
+  const WIDTH = ['tip_width_mm', 'alar_width_mm', 'bridge_width_mm'];
   const afterLabel = simulated ? 'SONRASI • SİMÜLASYON ÖNİZLEMESİ' : 'SONRASI • değişiklik uygulanmadı';
   const angleLabel = PRESET_BY_KEY[camera.value].label;
 
@@ -192,20 +196,30 @@ export function ComparePage({ edit }: { edit: EditedModel }) {
           <h3>Uygulanan Estetik Parametre Özeti</h3>
           <span className="delta-meta">
             {isDemo && <span className="demo-note">Demo model • </span>}
-            Ölçek: mm (tahmini) • Sabit mesh topolojisi
+            {bridge.source === 'api' && bridge.mmToWorld === null
+              ? 'Ölçek kalibre edilmedi (yalnızca rotasyon)'
+              : isDemo
+                ? 'Ölçek: mm (demo ölçeği)'
+                : 'Ölçek: mm (tahmini)'}{' '}
+            • Sabit mesh topolojisi
           </span>
         </div>
         {deformError ? (
-          <p className="delta-empty error">Değişiklik modele uygulanamadı ({deformError}). Sonrası, orijinal ile aynı gösteriliyor.</p>
+          <DeformErrorNote error={deformError} className="bridge-note error delta-note" />
         ) : !bridge.available && changed.length ? (
           <p className="delta-empty">Deformasyon kullanılamıyor: {bridge.reason}</p>
-        ) : null}
+        ) : (
+          <AttenuationNote report={deformReport} className="bridge-note delta-note" />
+        )}
         {changed.length ? (
           <div className="delta-chips">
             {changed.map((k) => (
               <div className="delta-chip" key={k}>
                 <span>{TOOL_BY_KEY[k].label}</span>
-                <strong>{formatValue(TOOL_BY_KEY[k], params[k])}</strong>
+                <strong>
+                  {formatValue(TOOL_BY_KEY[k], params[k])}
+                  {attenuated && WIDTH.includes(k) && <em className="nominal-tag" title="İstenen değer; mesh güvenliği için daha az uygulandı"> istenen</em>}
+                </strong>
               </div>
             ))}
           </div>
@@ -225,6 +239,7 @@ export function ComparePage({ edit }: { edit: EditedModel }) {
         source={source}
         afterPositions={afterPositions}
         deformError={deformError}
+        deformReport={deformReport}
       />
     </>
   );

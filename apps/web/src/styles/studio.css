@@ -799,8 +799,10 @@ input[type="range"] {
   body { height: auto; overflow: auto; }
   .app { height: auto; min-height: 100vh; }
   .main { height: auto; }
-  .studio-workspace { grid-template-columns: 1fr; }
+  /* Stacked: drop the desktop fixed height so the viewer and the editor each get their own row. */
+  .studio-workspace { grid-template-columns: 1fr; grid-template-rows: auto auto; height: auto; min-height: 0; }
   .viewport-stage { min-height: 400px; }
+  .sliders-scroll { max-height: 60vh; }
 }
 
 
@@ -817,3 +819,13 @@ input[type="range"] {
 .export-row .ok-note { display: block; font-size: 10px; color: #047857; margin-top: 3px; font-family: "JetBrains Mono", monospace; }
 .hud-top-right { align-items: center; }
 .view-mode-seg.hud-seg { background: rgba(255, 255, 255, 0.92); box-shadow: var(--shadow-sm); margin-right: 4px; }
+.bridge-note > svg { flex: none; width: 14px; height: 14px; margin-top: 1px; }
+.deform-code { font-family: 'JetBrains Mono', monospace; font-size: 9.5px; opacity: 0.75; }
+
+/* Narrow viewer: header wraps; the right HUD (shading + zoom) moves below the camera pill. */
+@media (max-width: 1080px) {
+  .viewer-header { flex-wrap: wrap; }
+}
+@media (max-width: 700px) {
+  .hud-top-right { top: auto; bottom: 46px; right: 10px; flex-wrap: wrap; justify-content: flex-end; }
+}

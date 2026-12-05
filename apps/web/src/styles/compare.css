@@ -240,3 +240,8 @@
   .main { padding: 0 !important; }
   .compare-card, .delta-card { box-shadow: none; break-inside: avoid; }
 }
+
+/* Deformation notes in the parameter summary (shared wording: components/DeformNotes.tsx). */
+.delta-note { font-size: 11.5px; }
+.delta-note svg { flex: none; width: 15px; height: 15px; margin-top: 1px; }
+.nominal-tag { font-style: normal; font-family: 'DM Sans', sans-serif; font-size: 10px; font-weight: 700; color: #92400E; }
