@@ -107,11 +107,16 @@ def face_photo_mask(lms2d: np.ndarray, shape: tuple, feather_frac: float = 0.03)
 
 
 def view_samples(fit: ViewFit, tri: np.ndarray, t: np.ndarray, w: np.ndarray, depth_tol: float = 0.01,
-                 photo_mask: np.ndarray | None = None):
+                 photo_mask: np.ndarray | None = None, seg_mask: np.ndarray | None = None,
+                 seg_probs: np.ndarray | None = None, stats: dict | None = None):
     """Colour, weight and rejected-sample flags per occupied texel for one photo.
 
     ``rejected`` = texels that pass visibility/angle but fall outside the
     photo-space face mask (would otherwise have sampled hair/jewellery/background).
+    ``seg_mask`` (optional, EXPERIMENTAL) is a second soft photo-space weight (face-skin
+    probability ramp) applied on top; samples it zeroes inside the hull are counted in
+    ``stats["rejected_seg"]``. With ``seg_probs`` the argmax class of every visible
+    sample is counted in ``stats["class_counts"]``.
     """
     h, wd = fit.image_rgb.shape[:2]
     p = _interp(fit.vs_proj, tri, t, w)  # u px, v px, depth
@@ -128,10 +133,20 @@ def view_samples(fit: ViewFit, tri: np.ndarray, t: np.ndarray, w: np.ndarray, de
     cos = np.clip(-nz, 0, 1)
     weight = np.where(visible & (cos > 0.25), cos ** 2, 0.0)
     rejected = np.zeros(len(weight), bool)
+    if stats is not None:
+        stats["visible"] = weight > 0
+        if seg_probs is not None:
+            cls = seg_probs[px[:, 1], px[:, 0]].argmax(1)
+            stats["class_of_sample"] = cls
     if photo_mask is not None:
         mw = photo_mask[px[:, 1], px[:, 0]]
         rejected = (weight > 0) & (mw <= 0)
         weight = weight * mw
+    if seg_mask is not None:
+        sw = seg_mask[px[:, 1], px[:, 0]]
+        if stats is not None:
+            stats["rejected_seg"] = (weight > 0) & (sw <= 0)
+        weight = weight * sw
     return bilinear(fit.image_rgb, p[:, :2]), weight, rejected
 
 
@@ -150,11 +165,14 @@ def photo_region(fvd: dict) -> np.ndarray:
 
 def bake_texture(fits: list[ViewFit], tri: np.ndarray, tri_id: np.ndarray, bary: np.ndarray,
                  fallback_vertex_colors: np.ndarray, region: np.ndarray, pad_iters: int = 8,
-                 feather_px: float = 24.0, use_face_mask: bool = True):
+                 feather_px: float = 24.0, use_face_mask: bool = True, seg_probs: list | None = None):
     """Return (texture uint8 HxWx3, generated_mask HxW bool, stats dict).
 
     ``stats`` = {"per_view": texels with weight > 0, "rejected": texels dropped by
-    the photo-space face mask (inside ``region`` only), per view}.
+    the photo-space face mask (inside ``region`` only), per view}. With ``seg_probs``
+    (EXPERIMENTAL, one H,W,6 Selfie Multiclass probability map per view) only
+    face-skin pixels are used on top of the hull, and stats add "rejected_seg" and
+    "class_counts" (argmax class of visible in-region samples, per view).
 
     ``fits[0]`` must be the front view (colour reference). ``tri`` are the
     vertex-index triangles matching ``tri_id`` (same triangle order as tri_uv).
@@ -170,12 +188,23 @@ def bake_texture(fits: list[ViewFit], tri: np.ndarray, tri_id: np.ndarray, bary:
     reg = np.zeros((res, res), np.uint8)
     reg[occ] = (_interp(region.astype(np.float32)[:, None], tri, t, w)[:, 0] > 0.5).astype(np.uint8)
     in_reg = reg[occ].astype(bool)
-    samples, rejected = [], {}
-    for f in fits:
+    samples, rejected, rejected_seg, class_counts = [], {}, {}, {}
+    for i, f in enumerate(fits):
         pm = face_photo_mask(f.lms2d, f.image_rgb.shape) if use_face_mask else None
-        c, wt, rej = view_samples(f, tri, t, w, photo_mask=pm)
+        probs = seg_probs[i] if seg_probs is not None else None
+        sm = None
+        if probs is not None:
+            from ai.segmentation import LABELS, skin_weight
+
+            sm = skin_weight(probs)
+        st: dict = {}
+        c, wt, rej = view_samples(f, tri, t, w, photo_mask=pm, seg_mask=sm, seg_probs=probs, stats=st)
         samples.append((c, wt))
         rejected[f.name] = int((rej & in_reg).sum())
+        if probs is not None:
+            rejected_seg[f.name] = int((st["rejected_seg"] & in_reg).sum())
+            vis_cls = st["class_of_sample"][st["visible"] & in_reg]
+            class_counts[f.name] = {lab: int((vis_cls == k).sum()) for k, lab in enumerate(LABELS)}
     ramp = np.clip(cv2.distanceTransform(reg, cv2.DIST_L2, 5) / feather_px, 0, 1)[occ]
 
     ref_c, ref_w = samples[0]
@@ -214,4 +243,7 @@ def bake_texture(fits: list[ViewFit], tri: np.ndarray, tri_id: np.ndarray, bary:
         filled |= grown
 
     per_view = {f.name: int(((wt > 0) & in_reg).sum()) for f, (_, wt) in zip(fits, balanced)}
-    return tex, gen, {"per_view": per_view, "rejected": rejected}
+    out = {"per_view": per_view, "rejected": rejected}
+    if seg_probs is not None:
+        out.update(rejected_seg=rejected_seg, class_counts=class_counts)
+    return tex, gen, out

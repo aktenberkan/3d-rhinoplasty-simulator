@@ -7,6 +7,7 @@ ai/                         Person 3 — reconstruction pipeline (runs in ~/work
   faceverse_adapter.py      upstream FaceVerse V4 import, MediaPipe landmarks, single-photo fit (ViewFit)
   texture_projection.py     UV texel map (cached), per-texel photo projection + z-buffer + per-view landmark-hull face mask, colour balance, fill
   view_validation.py        per-view checks (one face, blur, face size, yaw range per role), coeff layout from upstream split_coeffs
+  segmentation.py           EXPERIMENTAL Selfie Multiclass face-skin weight for texture (RHINO_TEXTURE_SEGMENTATION, default off)
   multiview.py              EXPERIMENTAL identity fusion (RHINO_MULTIVIEW_FUSION, default off), landmark NME/refit tools
   mesh_export.py            single-primitive GLB (head + eyes, one atlas), frame conversion, UV-seam split
   nose_masks.py             five smooth tool masks, subnasale pivot, width_pairs from FaceVerse symm, centerline snap
@@ -21,15 +22,17 @@ geometry/                   Person 1 — RegionMasks binding (nose_regions.py), 
 shared/contracts/           model.schema.json, changes.schema.json
 scripts/benchmark_inference.py  run the adapter on 3 photos, backend validate_result, QA render
 scripts/multiview_fusion_experiment.py  front-only vs fused identity: landmark NME (in-sample, held-out), shape change, renders
+scripts/texture_mask_comparison.py  QA: no mask vs landmark hull vs hull+segmentation on the same fits
 requirements-ai.txt         AI venv pins (torch cu128, mediapipe, opencv, trimesh, scipy) layered on the API/dev locks
 tests/test_ai_reconstruct_smoke.py  AI smoke test (skips without weights): contract, coeff layout vs upstream, wrong-slot rejection, fusion flag
+tests/test_ai_segmentation.py  segmentation weight, label order, missing model, hull+seg combination (no GPU)
 tests/test_ai_texture_and_views.py  deterministic face-mask / view-check unit tests (no weights)
 models/cache/               generated UV texel map cache (gitignored)
 outputs/                    generated meshes (gitignored)
 docs/licenses.md            third-party licence/weights register
 ```
 
-External (not in git): `~/workspace/rhino-ai/FaceVerse_v4` (upstream @19c67cc, Linux Sim3DR build, `data/` weights) and `~/workspace/rhino-ai/.venv` (Py 3.9, torch 2.7.1+cu128). Override with `FACEVERSE_V4_DIR`.
+External (not in git): `~/workspace/rhino-ai/FaceVerse_v4` (upstream @19c67cc, Linux Sim3DR build, `data/` weights), `~/workspace/rhino-ai/models/selfie_multiclass/` (experimental segmenter) and `~/workspace/rhino-ai/.venv` (Py 3.9, torch 2.7.1+cu128). Override with `FACEVERSE_V4_DIR` / `RHINO_SEGMENTER_MODEL`.
 
 ## Key flows and conventions
 

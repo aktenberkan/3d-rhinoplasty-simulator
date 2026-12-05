@@ -12,6 +12,7 @@ and writes side-profile renders (front-only vs each fusion) for visual compariso
 NME is a 2D proxy: MediaPipe landmarks are themselves estimates, worst on the far
 side of turned faces. One subject is anecdotal, not a validation study.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -44,8 +45,10 @@ def main() -> int:
     out.mkdir(parents=True, exist_ok=True)
     runner = get_runner()
     fvd = runner.fvd
-    fits = [runner.fit(load_rgb(p), n) for n, p in
-            [("front", args.front), ("right_45", args.right45), ("left_45", args.left45)]]
+    fits = [
+        runner.fit(load_rgb(p), n)
+        for n, p in [("front", args.front), ("right_45", args.right45), ("left_45", args.left45)]
+    ]
     fx = LandmarkFitter(runner)
     L = fx.L
     n_head = int(fvd["ver_inds"][0])
@@ -53,13 +56,17 @@ def main() -> int:
     steps = args.refit_steps
 
     def shape(id_vec):  # front expression/eyes, canonical (unposed) head
-        c = torch.tensor(coeffs_with_id(fits[0].coeffs, id_vec, L)[None], dtype=torch.float32, device=runner.device)
+        c = torch.tensor(
+            coeffs_with_id(fits[0].coeffs, id_vec, L)[None], dtype=torch.float32, device=runner.device
+        )
         with torch.no_grad():
             vs = runner.fvr.compute_for_final(c, compute_color=False)[0]
         return vs[0].cpu().numpy()[:n_head]
 
-    report = {"own_id_nme_no_refit": {f.name: round(fx.nme(f), 4) for f in fits},
-              "own_id_nme_refit": {f.name: round(fx.nme(f, refit_steps=steps), 4) for f in fits}}
+    report = {
+        "own_id_nme_no_refit": {f.name: round(fx.nme(f), 4) for f in fits},
+        "own_id_nme_refit": {f.name: round(fx.nme(f, refit_steps=steps), 4) for f in fits},
+    }
     cands = {"front_only": fits[0].coeffs[L["id"]]}
     for mode in ("id_weighted", "id_median", "id_joint"):
         cands[mode], info = fuse_identity(fits, fx, mode)
@@ -73,8 +80,11 @@ def main() -> int:
         s = shape(idv)
         d = np.linalg.norm(s - base, axis=1)
         report["shape_change_vs_front_only"][name] = {
-            "rms_all": round(float(np.sqrt((d ** 2).mean())), 3), "max_all": round(float(d.max()), 3),
-            "rms_nose": round(float(np.sqrt((d[nose] ** 2).mean())), 3), "max_nose": round(float(d[nose].max()), 3)}
+            "rms_all": round(float(np.sqrt((d**2).mean())), 3),
+            "max_all": round(float(d.max()), 3),
+            "rms_nose": round(float(np.sqrt((d[nose] ** 2).mean())), 3),
+            "max_nose": round(float(d[nose].max()), 3),
+        }
         pos = s * np.array([1, -1, -1])
         col = np.tile(np.where(nose, 0.85, 0.7)[:, None], (1, 3)).astype(np.float32)
         col[nose, 2] = 0.5

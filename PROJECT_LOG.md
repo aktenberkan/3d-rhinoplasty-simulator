@@ -7,7 +7,8 @@
 | AI-1 | Multi-view identity fusion only experimental (`RHINO_MULTIVIEW_FUSION`, default off) | one QA subject; only metric is MediaPipe-landmark NME, which is confounded by MediaPipe's own face prior | geometry from front fit; side views add texture only |
 | AI-2 | Hair/scalp not photo-textured | landmark-hull mask excludes hair to stop leaks; no hair/skin segmenter yet | bald look; photo fraction 17 % on QA set |
 | AI-3 | Ears/neck not photo-textured | fit silhouette mismatch picks up background/jewellery | ears use model colour |
-| AI-9 | Hair inside the landmark hull at the temples leaks (dark band, seen on left_45 QA photo) | needs a skin/hair segmentation model (download not yet approved) | dark patch at one temple |
+| AI-9 | Temple hair band with the default hull-only mask | fix exists only behind `RHINO_TEXTURE_SEGMENTATION=selfie_multiclass` (experiment, one subject) | dark patch at one temple in production default |
+| AI-11 | Segmentation flag raises peak RAM (2.9 → 4.3 GB) and adds ~1.4 s | full-resolution 6-class float32 maps kept per view | fine on 8 GB GPU laptop; could keep only the face-skin channel |
 | AI-4 | Expression kept from photo | neutral-expression option not decided | open-mouth photos give open-mouth baseline |
 | AI-5 | Nose region masks are a geometric split of `parsing['nose']` | needs Person 1 review against deformation tools | region boundaries approximate |
 | AI-7 | MP4 ignored | not in scope yet | listed in `skipped_views` |
@@ -22,8 +23,15 @@
 - (Team Lead) `geometry/deform.py` width narrowing flips faces near the centerline: tip_width works only down to −1.33, bridge_width to −0.67.
 - (Team Lead) Accept an explicit centerline vertex list instead of exact-x equality? Would remove AI-8.
 - Export units: keep FaceVerse units or rescale (e.g. metres) for the viewer? Currently FaceVerse units, `mm_to_world = null`.
-- Download a MediaPipe skin/hair segmentation model (e.g. selfie multiclass) to fix AI-9 and re-enable photo hair? Needs approval (new third-party model file + licence row).
+- Promote `RHINO_TEXTURE_SEGMENTATION=selfie_multiclass` to default after more subjects (incl. glasses) are checked?
 - (Team Lead) Map `ViewValidationError` to a user-facing input error code? (AI-10)
+
+## 2026-12-05 — EXPERIMENT: Selfie Multiclass skin segmentation for texture (branch experiment/texture-segmentation)
+
+**Change:** New `ai/segmentation.py` (local-file MediaPipe Selfie Multiclass, label order checked at load, soft face-skin weight). `view_samples`/`bake_texture` take an optional segmentation weight on top of the landmark hull; stats add `rejected_seg` and per-class sample counts. Flag `RHINO_TEXTURE_SEGMENTATION=off|selfie_multiclass` (default off); missing model with flag on → `AdapterUnavailable("checkpoint_missing")`. `scripts/texture_mask_comparison.py` runs modes A (no mask, QA only) / B (hull, production) / C (hull + segmentation) on the same fits. Licence row added. 10 new tests.
+**Logic:** Class order verified twice: embedded `labels.txt` in the .tflite and the model card appendix (background, hair, body-skin, face-skin, clothes, others); licence Apache 2.0 stated on the card. Only face-skin is accepted: FaceVerse `parsing` has no scalp/hair region (ears, eyes, brows, lips, nose, skin only; `face_mask` complement is the whole rest of the head incl. neck/back), so projecting hair would need a hand-made geometric mask, which the brief forbids; body-skin stays out because ears/neck are excluded by `photo_region` (team decision). Soft smoothstep 0.3–0.7 instead of argmax so borders fade into fallback. On the QA photos, brows, eyes and lips are face-skin, earrings are "others", temple hair is "hair". Segmenter output is already at photo resolution (checked; probabilities sum to 1).
+**Verification:** QA photos, same fits: A 36.7 % photo (earrings on jaw/neck), B 17.18 %, C 16.98 %; per-view texels B 315 879 / 277 406 / 280 807 → C 314 298 / 269 081 / 266 961; extra samples rejected by segmentation 1 581 / 8 325 / 13 846 (front / right_45 / left_45); visible in-region sample classes left_45: face-skin 300 282, hair 270 348, body-skin 40 915, background 13 425, others 2 853. Renders: temple band strongly reduced, no earring/jaw/background leak, face texture intact; hair still model colour. No glasses in the QA set → glasses policy (rejected as "others") untested on real data. Real adapter with flag: `validate_result` OK, `vertex_order_hash`, topology, masks, landmarks, `width_pairs`, pivot identical to the default run. Timing: segmentation 1.4 s for 3 views, texture 9.6 s, total 16.1 s cold, VRAM 258 MB, RAM 4.3 GB (was 2.9). `pytest` 114 passed; `ruff check` clean; format clean except Team Lead's `docs/ai-backend-handoff.md` (not touched).
+**Debt:** AI-9 (default still hull-only), AI-11 (RAM). One subject, no glasses, no profile photos. Not merged anywhere.
 
 ## 2026-12-05 — Texture contamination fix, view validation, fusion experiment, AI requirements
 

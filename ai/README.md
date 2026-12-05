@@ -50,6 +50,7 @@ Backend entry point: inject `ai.reconstruct.FaceVerseAdapter()` into `services.a
 | `faceverse_adapter.py` | Imports upstream FaceVerse directly (not `run.py`: its `type=bool` flags make `--smooth False` true). MediaPipe 478 landmarks → bbox/pupils → ResNet50 → 621 coeffs → mesh |
 | `texture_projection.py` | Per-texel photo projection into FaceVerse's own UV atlas (z-buffer + view-angle weights + per-view landmark-hull face mask, colour balance, feathered fallback) |
 | `view_validation.py` | Per-view checks (one face, sharpness, face size, yaw range per role), coefficient layout from upstream `split_coeffs` |
+| `segmentation.py` | EXPERIMENTAL Selfie Multiclass face-skin weight for texture, behind `RHINO_TEXTURE_SEGMENTATION` (default off) |
 | `multiview.py` | EXPERIMENTAL identity fusion behind `RHINO_MULTIVIEW_FUSION` (default off), landmark NME tools |
 | `mesh_export.py` | Single-primitive GLB (head + eyeballs, one 4096×2048 atlas), RH_Y_UP_Z_FORWARD, smooth normals |
 | `nose_masks.py` | Five smooth tool masks, subnasale pivot, `width_pairs` from FaceVerse `symm`, centerline snap |
@@ -71,6 +72,19 @@ A failing required view raises `ai.view_validation.ViewValidationError` (a `Valu
 
 The z-buffer only handles self-occlusion of the fitted mesh. Hair, earrings and background are not in the model, so mesh points behind the jaw or below the ear used to sample earrings and hair. Each photo now has its own soft mask: the convex hull of the 478 MediaPipe landmarks (equal to the face oval in a frontal photo; at ±45° it still contains the nose and far cheek, which the projected FACE_OVAL contour cuts off), with a 3 % feather at the edge. Samples outside it are rejected and counted (`texture_stats.rejected_by_face_mask`). Trade-off: hair and scalp are no longer photo-textured (model colour, flagged in the mask), so the photo fraction is lower but every photo texel is face skin.
 
+## Experimental skin segmentation for texture (off by default)
+
+`RHINO_TEXTURE_SEGMENTATION=selfie_multiclass` multiplies the landmark-hull mask by a soft face-skin weight from MediaPipe Selfie Multiclass (`ai/segmentation.py`, smoothstep of the face-skin probability 0.3→0.7). Hair, body skin, clothes, background and "others" (earrings, glasses) are never used. The model is loaded only from a local file: default `~/workspace/rhino-ai/models/selfie_multiclass/selfie_multiclass_256x256.tflite`, override `RHINO_SEGMENTER_MODEL`. Download once:
+
+```bash
+mkdir -p ~/workspace/rhino-ai/models/selfie_multiclass
+curl -L -o ~/workspace/rhino-ai/models/selfie_multiclass/selfie_multiclass_256x256.tflite \
+  https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_multiclass_256x256/float32/latest/selfie_multiclass_256x256.tflite
+sha256sum ~/workspace/rhino-ai/models/selfie_multiclass/selfie_multiclass_256x256.tflite   # c6748b12…07e0e0
+```
+
+If the flag is on and the file is missing, the adapter raises `AdapterUnavailable("checkpoint_missing")`; it never falls back silently. Hair is **not** projected: FaceVerse V4 has no scalp/hair semantic region (`parsing` only has ears, eyes, brows, lips, nose, skin), and long real hair does not lie on the bald head mesh anyway. Compare modes on the same fits with `scripts/texture_mask_comparison.py`.
+
 ## Experimental multi-view identity fusion (off by default)
 
 `RHINO_MULTIVIEW_FUSION=id_weighted|id_median|id_joint` replaces the front fit's identity coefficients with a fused identity (expression/pose stay from the front view). Metadata then reports `geometry_source: front_expression_pose_multiview_identity` and `multiview_fusion: experimental_<mode>`. Default `off` keeps `front_view_fit` / `not_implemented`. Run `scripts/multiview_fusion_experiment.py` to compare; results so far in `PROJECT_LOG.md` (not justified as default yet).
@@ -79,5 +93,5 @@ The z-buffer only handles self-occlusion of the fitted mesh. Hair, earrings and 
 
 - Geometry is the **front-view fit only** by default; fusion exists only behind the experimental flag (metadata says `multiview_fusion: not_implemented` when off). Side views add texture only.
 - MP4 is ignored (listed in `skipped_views`).
-- Hair/scalp, ears and neck use model skin colour (bald look). Hair inside the landmark hull at the temples (e.g. hair falling over the temple in a 45° photo) can still leak as a dark band; a skin/hair segmentation model would be needed to remove it.
+- Hair/scalp, ears and neck use model skin colour (bald look). With the default hull-only mask, hair falling over the temple in a 45° photo can leak as a dark band; the experimental segmentation flag removes most of it.
 - Expression from the photo is kept in the mesh (open mouth if the photo has one).

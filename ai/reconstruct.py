@@ -32,6 +32,7 @@ from ai.faceverse_adapter import (
 from ai.mesh_export import ATLAS_CELLS, build_atlas, build_mesh, export_glb
 from ai.multiview import LandmarkFitter, coeffs_with_id, fuse_identity, fusion_mode
 from ai.nose_masks import MASK_NAMES, MP_NOSE, build_masks, landmark_vertices, nose_gate, snap_centerline
+from ai.segmentation import LABELS, segmentation_mode
 from ai.texture_projection import bake_texture, photo_region, uv_texel_map
 from ai.view_validation import (
     REQUIRED_VIEWS,
@@ -73,6 +74,23 @@ def _sha256(p: Path) -> str:
         for chunk in iter(lambda: f.read(1 << 20), b""):
             h.update(chunk)
     return h.hexdigest()
+
+
+_segmenter = None
+
+
+def get_segmenter():
+    """EXPERIMENTAL Selfie Multiclass segmenter, loaded once. Missing file -> AdapterUnavailable
+    (never a silent fall back to the unmasked or hull-only texture)."""
+    global _segmenter
+    if _segmenter is None:
+        from ai.segmentation import SelfieMulticlassSegmenter
+
+        try:
+            _segmenter = SelfieMulticlassSegmenter()
+        except FileNotFoundError as e:
+            raise AdapterUnavailable("checkpoint_missing") from e
+    return _segmenter
 
 
 _WEIGHT_HASHES: dict = {}
@@ -183,7 +201,20 @@ def reconstruct_subject(
     head_t = int(fvd["tri_inds"][0])
     tri_id, bary = uv_texel_map(fvd["uv"], fvd["tri_uv"][:head_t], TEX_RES,
                                 cache=CACHE_DIR / f"faceverse_v4_head_uvmap_{TEX_RES}.npz")
-    tex, gen, tex_stats = bake_texture(fits, fvd["tri"][:head_t], tri_id, bary, front.model_colors, photo_region(fvd))
+    seg_mode = segmentation_mode()
+    seg_probs, seg_info = None, {"mode": "off"}
+    if seg_mode == "selfie_multiclass":
+        ts = time.perf_counter()
+        segm = get_segmenter()
+        seg_probs = [segm.probabilities(f.image_rgb) for f in fits]
+        timings["segmentation_ms"] = (time.perf_counter() - ts) * 1000
+        seg_info = {"mode": seg_mode, "model_file": segm.model_path.name,
+                    "model_sha256": _sha256(segm.model_path), "labels": list(LABELS),
+                    "policy": "face-skin only (smoothstep 0.3..0.7 of its probability) on top of the landmark "
+                              "hull; hair, body-skin, clothes, background, others rejected",
+                    "license": "Apache-2.0 (model card 2023-03-15)"}
+    tex, gen, tex_stats = bake_texture(fits, fvd["tri"][:head_t], tri_id, bary, front.model_colors,
+                                       photo_region(fvd), seg_probs=seg_probs)
     per_view = tex_stats["per_view"]
     atlas = build_atlas(tex, fvd)
     gen_atlas = np.ones(atlas.shape[:2], bool)  # eyes (template) + empty = generated
@@ -192,7 +223,9 @@ def reconstruct_subject(
     occ = tri_id >= 0
     photo_frac = float((~gen[occ]).mean())
     for k, v in per_view.items():
-        log.append(f"texture: {k} contributed {v} texels, {tex_stats['rejected'][k]} rejected by photo-space face mask")
+        log.append(f"texture: {k} contributed {v} texels, {tex_stats['rejected'][k]} rejected by photo-space face mask"
+                   + (f", {tex_stats['rejected_seg'][k]} more by EXPERIMENTAL skin segmentation"
+                      if seg_probs is not None else ""))
     log.append(f"texture: {photo_frac:.1%} of head texels from photos; rest FaceVerse model colour (flagged)")
 
     # --- geometry, centerline snap, export ----------------------------------------
@@ -275,7 +308,11 @@ def reconstruct_subject(
         "texture_source": "projected_user_photos",
         "texture_photo_fraction_head": round(photo_frac, 4),
         "texture_stats": {
-            "photo_space_mask": "per-view convex hull of MediaPipe 478 landmarks, 3% feather",
+            "photo_space_mask": "per-view convex hull of MediaPipe 478 landmarks, 3% feather"
+                                + (" x Selfie Multiclass face-skin weight (EXPERIMENTAL)" if seg_probs is not None else ""),
+            "segmentation": seg_info,
+            "rejected_by_segmentation": tex_stats.get("rejected_seg"),
+            "sample_class_counts": tex_stats.get("class_counts"),
             "head_texels": int(occ.sum()),
             "photo_fraction_head": round(photo_frac, 4),
             "fallback_fraction_head": round(1 - photo_frac, 4),

@@ -102,6 +102,7 @@ Real 3-view QA set (3024×4032 phone photos, 2026-12-05, with view checks + face
 - Geometry from the front fit only; side views contribute texture, not shape (AI-1).
 - Views are validated (yaw per role, blur, face size, one face); MP4 is ignored.
 - Photo texture is limited to the face inside each photo's MediaPipe landmark hull (fixes earring/hair/background leaks). Hair/scalp, ears and neck use gain-matched FaceVerse model colour, flagged in the private mask. On the 2026-12-05 QA set: 17.2 % of head texels from photos (was 36.7 %, the difference being mostly hair and leaked earring/background).
+- Experimental skin segmentation for texture (`RHINO_TEXTURE_SEGMENTATION=selfie_multiclass`, default off, branch `experiment/texture-segmentation`): removes most of the temple hair band, mesh/masks/landmarks unchanged; metadata `texture_stats.segmentation` records model + SHA-256. Needs the local MediaPipe model file.
 - Multi-view identity fusion exists only as an experiment (`RHINO_MULTIVIEW_FUSION`, default off); not shown to be more accurate.
 - Expression of the front photo is kept in the baseline.
 - Weights licence is not stated upstream (FFHQ CC BY-NC-SA in training provenance) → research/demo use until clarified. Details and SHA-256s in `docs/licenses.md`.

@@ -5,6 +5,7 @@ NOTE: uses the single upstream example photo for all three views, so it checks
 structure/contract only, not multi-view behaviour or likeness. Yaw ranges are
 widened for that reason (the default policy would correctly reject it as 45-degree views).
 """
+
 import io
 import json
 
@@ -33,7 +34,9 @@ def result(tmp_path_factory):
     from ai.reconstruct import FaceVerseAdapter
 
     root = tmp_path_factory.mktemp("artifacts")
-    res = FaceVerseAdapter(policy=_wide_policy()).reconstruct_subject(IMG, IMG, IMG, output_dir=str(root / "job1"))
+    res = FaceVerseAdapter(policy=_wide_policy()).reconstruct_subject(
+        IMG, IMG, IMG, output_dir=str(root / "job1")
+    )
     return root, res
 
 
@@ -65,7 +68,9 @@ def test_experimental_fusion_flag_passes_validator(tmp_path, monkeypatch):
     from services.api.storage import ArtifactStore
 
     monkeypatch.setenv("RHINO_MULTIVIEW_FUSION", "id_weighted")
-    res = FaceVerseAdapter(policy=_wide_policy()).reconstruct_subject(IMG, IMG, IMG, output_dir=str(tmp_path / "f1"))
+    res = FaceVerseAdapter(policy=_wide_policy()).reconstruct_subject(
+        IMG, IMG, IMG, output_dir=str(tmp_path / "f1")
+    )
     validate_result(res, "f1", ArtifactStore(tmp_path))
     meta = json.loads((tmp_path / "f1/reconstruction_metadata.json").read_text())
     assert meta["multiview_fusion"] == "experimental_id_weighted"
@@ -83,7 +88,11 @@ def test_backend_validate_result_accepts_output(result):
     meta = json.loads((root / "job1/reconstruction_metadata.json").read_text())
     assert meta["geometry_source"] == "front_view_fit" and meta["multiview_fusion"] == "not_implemented"
     st = meta["texture_stats"]
-    assert 0 < st["photo_fraction_head"] < 1 and set(st["rejected_by_face_mask"]) == {"front", "right_45", "left_45"}
+    assert 0 < st["photo_fraction_head"] < 1 and set(st["rejected_by_face_mask"]) == {
+        "front",
+        "right_45",
+        "left_45",
+    }
 
 
 def test_vertex_order_and_anatomy(result):
@@ -96,7 +105,10 @@ def test_vertex_order_and_anatomy(result):
     fvd = get_runner().fvd
     n = int(fvd["ver_inds"][0])
     meta = json.loads((out / "reconstruction_metadata.json").read_text())
-    assert meta["vertex_segments"]["head"]["start"] == 0 and meta["vertex_segments"]["head"]["faceverse_count"] == n
+    assert (
+        meta["vertex_segments"]["head"]["start"] == 0
+        and meta["vertex_segments"]["head"]["faceverse_count"] == n
+    )
     lm = json.loads((out / "landmarks.json").read_text())["landmarks"]
     tip, nasion = np.array(lm["pronasale"]["xyz"]), np.array(lm["nasion"]["xyz"])
     assert tip[2] > nasion[2] and tip[1] < nasion[1]  # Z forward, Y up
@@ -117,12 +129,70 @@ def test_each_tool_deforms_without_flips(result):
     nr = json.loads((out / "nose_regions.json").read_text())
     _, base = load_editable_glb(out / "original.glb")
     z = np.load(out / "nose_regions.npz")
-    rm = RegionMasks(base.vertices, base.faces, {k: z[k] for k in z.files}, pivot=nr["pivot"],
-                     centerline_x=nr["centerline_x"], vertex_order_hash=nr["vertex_order_hash"],
-                     topology_id=nr["topology_id"], width_pairs=nr["width_pairs"])
-    zero = dict.fromkeys(["dorsal_hump_mm", "tip_projection_mm", "tip_rotation_deg",
-                          "tip_width_mm", "alar_width_mm", "bridge_width_mm"], 0)
-    for name, value in [("dorsal_hump_mm", -4), ("tip_projection_mm", 4), ("tip_rotation_deg", 15),
-                        ("tip_width_mm", -1), ("alar_width_mm", -4), ("bridge_width_mm", 2)]:
-        _, m = load_editable_glb(io.BytesIO(export_modified_glb(out / "original.glb", rm, {**zero, name: value}, 1.0)))
+    rm = RegionMasks(
+        base.vertices,
+        base.faces,
+        {k: z[k] for k in z.files},
+        pivot=nr["pivot"],
+        centerline_x=nr["centerline_x"],
+        vertex_order_hash=nr["vertex_order_hash"],
+        topology_id=nr["topology_id"],
+        width_pairs=nr["width_pairs"],
+    )
+    zero = dict.fromkeys(
+        [
+            "dorsal_hump_mm",
+            "tip_projection_mm",
+            "tip_rotation_deg",
+            "tip_width_mm",
+            "alar_width_mm",
+            "bridge_width_mm",
+        ],
+        0,
+    )
+    for name, value in [
+        ("dorsal_hump_mm", -4),
+        ("tip_projection_mm", 4),
+        ("tip_rotation_deg", 15),
+        ("tip_width_mm", -1),
+        ("alar_width_mm", -4),
+        ("bridge_width_mm", 2),
+    ]:
+        _, m = load_editable_glb(
+            io.BytesIO(export_modified_glb(out / "original.glb", rm, {**zero, name: value}, 1.0))
+        )
         assert np.linalg.norm(m.vertices - base.vertices, axis=1).max() > 0.1, name
+
+
+def test_experimental_segmentation_flag_passes_validator_and_keeps_mesh(tmp_path, monkeypatch, result):
+    from ai.reconstruct import FaceVerseAdapter
+    from ai.segmentation import SEGMENTER_MODEL
+    from services.api.results import validate_result
+    from services.api.storage import ArtifactStore
+
+    if not SEGMENTER_MODEL.is_file():
+        pytest.skip("selfie multiclass model not present locally")
+    monkeypatch.setenv("RHINO_TEXTURE_SEGMENTATION", "selfie_multiclass")
+    res = FaceVerseAdapter(policy=_wide_policy()).reconstruct_subject(
+        IMG, IMG, IMG, output_dir=str(tmp_path / "s1")
+    )
+    validate_result(res, "s1", ArtifactStore(tmp_path))
+    meta = json.loads((tmp_path / "s1/reconstruction_metadata.json").read_text())
+    assert meta["texture_stats"]["segmentation"]["mode"] == "selfie_multiclass"
+    assert meta["geometry_source"] == "front_view_fit"
+    base = json.loads((result[0] / "job1/nose_regions.json").read_text())
+    seg = json.loads((tmp_path / "s1/nose_regions.json").read_text())
+    assert seg["vertex_order_hash"] == base["vertex_order_hash"] and seg["width_pairs"] == base["width_pairs"]
+
+
+def test_segmentation_flag_without_model_fails_loudly(tmp_path, monkeypatch):
+    import ai.reconstruct as rec
+    from services.api.adapter import AdapterUnavailable
+
+    monkeypatch.setenv("RHINO_TEXTURE_SEGMENTATION", "selfie_multiclass")
+    monkeypatch.setattr(rec, "_segmenter", None)
+    monkeypatch.setattr("ai.segmentation.SEGMENTER_MODEL", tmp_path / "missing.tflite")
+    with pytest.raises(AdapterUnavailable):
+        rec.FaceVerseAdapter(policy=_wide_policy()).reconstruct_subject(
+            IMG, IMG, IMG, output_dir=str(tmp_path / "x")
+        )

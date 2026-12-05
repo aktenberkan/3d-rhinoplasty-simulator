@@ -5,6 +5,7 @@ python scripts/benchmark_inference.py --front F.jpg --right45 R.jpg --left45 L.j
 The output directory's parent acts as the backend artifact root and its name
 as the job id, exactly like services/api/results.validate_result is called.
 """
+
 from __future__ import annotations
 
 import argparse
