@@ -511,3 +511,6 @@ h1 {
 /* Keyboard focus: one clear ring everywhere (mouse clicks do not show it). */
 :focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
 input[type="range"]:focus-visible { outline-offset: 4px; border-radius: 4px; }
+
+/* Theme switch (topbar): square icon button. */
+.theme-toggle { width: 36px; height: 34px; padding: 0; justify-content: center; font-size: 15px; }

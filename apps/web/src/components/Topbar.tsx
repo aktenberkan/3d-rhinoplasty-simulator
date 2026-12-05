@@ -1,6 +1,7 @@
-import { ChevronRight, Clock } from 'lucide-react';
+import { ChevronRight, Clock, Moon, Sun } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
 import { API_MODE, client } from '../api/client';
+import { useTheme } from '../app/theme';
 import { useSimulation } from '../state/simulationStore';
 
 function formatElapsed(ms: number): string {
@@ -97,6 +98,17 @@ function BackendPill() {
   );
 }
 
+function ThemeToggle() {
+  const [theme, setTheme] = useTheme();
+  const dark = theme === 'dark';
+  const label = dark ? 'Açık temaya geç' : 'Koyu temaya geç';
+  return (
+    <button className="ghost-btn theme-toggle" onClick={() => setTheme(dark ? 'light' : 'dark')} title={label} aria-label={label}>
+      {dark ? <Sun aria-hidden /> : <Moon aria-hidden />}
+    </button>
+  );
+}
+
 export function Topbar({ title, actions }: { title: string; actions?: ReactNode }) {
   return (
     <header className="topbar">
@@ -108,6 +120,7 @@ export function Topbar({ title, actions }: { title: string; actions?: ReactNode 
       <div className="top-actions">
         <SpeedGauge />
         {actions ?? <BackendPill />}
+        <ThemeToggle />
       </div>
     </header>
   );

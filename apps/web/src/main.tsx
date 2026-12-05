@@ -10,6 +10,7 @@ import '@fontsource/manrope/800.css';
 import '@fontsource/jetbrains-mono/500.css';
 import '@fontsource/jetbrains-mono/700.css';
 import './styles/theme.css';
+import './styles/dark.css';
 import { App } from './app/App';
 
 createRoot(document.getElementById('root')!).render(
