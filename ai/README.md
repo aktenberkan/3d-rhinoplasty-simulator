@@ -42,7 +42,7 @@ $PY scripts/verify_ai_output.py outputs/K1   # GLB/masks/landmarks/width_pairs/d
 $PY -m pytest   # whole repo; AI smoke tests skip without weights/CUDA
 ```
 
-Backend entry point: inject `ai.reconstruct.FaceVerseAdapter()` into `services.api.main.create_app(adapter=...)`. Contract, injection and measured results: **`ai/HANDOFF.md`**. The model loads once per process (~4–9 s); keep the process warm.
+Backend entry point on the trusted GPU network: `$PY -m uvicorn services.api.compose_ai:app --host 0.0.0.0 --port 8000 --workers 1`. Configure exact CORS origins with `NOSE_ALLOWED_ORIGINS`. The first job loads the model and subsequent jobs reuse it. See [HANDOFF.md](HANDOFF.md) for the contract, prior measured results and the pending GPU acceptance on this candidate.
 
 ## Modules
 

@@ -20,6 +20,8 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
+from services.api.adapter import InvalidViewError
+
 REQUIRED_VIEWS = ("front", "right_45", "left_45")
 
 DEFAULT_YAW_RANGES_DEG = {
@@ -31,7 +33,7 @@ DEFAULT_YAW_RANGES_DEG = {
 }
 
 
-class ViewValidationError(ValueError):
+class ViewValidationError(InvalidViewError):
     """A required view is unusable. ``problems`` maps view name -> list of reasons."""
 
     def __init__(self, problems: dict):

@@ -27,6 +27,7 @@ from ai.faceverse_adapter import (
     FACEVERSE_NPY,
     FACEVERSE_PTH,
     LANDMARKER_TASK,
+    FaceCountError,
     FaceVerseRunner,
     load_rgb,
 )
@@ -149,7 +150,7 @@ def reconstruct_subject(
         img = load_rgb(path)
         try:
             f = runner.fit(img, name)
-        except ValueError as e:  # not exactly one face / no landmarks
+        except FaceCountError as e:
             problems[name] = [str(e).split(": ", 1)[-1]]
             view_checks[name] = {"status": "rejected", "problems": problems[name]}
             continue

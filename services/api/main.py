@@ -12,7 +12,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from starlette.exceptions import HTTPException
 
-from services.api.adapter import AdapterUnavailable, UnavailableAdapter
+from services.api.adapter import AdapterUnavailable, InvalidViewError, UnavailableAdapter
 from services.api.jobs import Jobs
 from services.api.results import validate_result
 from services.api.storage import ArtifactStore
@@ -141,19 +141,18 @@ def create_app(
                 output = validate_result(result, job_id, app.state.artifacts)
                 jobs.transition(job_id, "ready", output=output)
         except Exception as exc:
-            unavailable = isinstance(exc, AdapterUnavailable)
             stage = jobs.get(job_id)["status"]
-            jobs.transition(
-                job_id,
-                "failed",
-                error={
-                    "code": "adapter_unavailable" if unavailable else "reconstruction_failed",
-                    "stage": stage,
-                    "message": "AI adaptörü henüz hazır değil."
-                    if unavailable
-                    else "Model üretilemedi; tekrar deneyin.",
-                },
-            )
+            if isinstance(exc, InvalidViewError):
+                code, stage = "invalid_view", "validating"
+                message = (
+                    "Fotoğraflardan biri beklenen açı veya kalite koşullarını karşılamıyor. "
+                    "Fotoğraf yönergelerine göre yeniden yükleyin."
+                )
+            elif isinstance(exc, AdapterUnavailable):
+                code, message = "adapter_unavailable", "AI adaptörü henüz hazır değil."
+            else:
+                code, message = "reconstruction_failed", "Model üretilemedi; tekrar deneyin."
+            jobs.transition(job_id, "failed", error={"code": code, "stage": stage, "message": message})
             shutil.rmtree(out_dir, ignore_errors=True)
         finally:
             shutil.rmtree(runtime / job_id, ignore_errors=True)

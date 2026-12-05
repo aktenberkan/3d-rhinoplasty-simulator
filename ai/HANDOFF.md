@@ -7,35 +7,26 @@ Integration candidate: branch **`experiment/texture-segmentation`**, a linear 0-
 
 `ai.reconstruct.FaceVerseAdapter` runs real FaceVerse V4 inference on the RTX 5070 (WSL2). Injected into the real `services.api.main.create_app` and driven through the HTTP routes with three consented real QA photos, the job reaches `ready`, the backend's own `validate_result` accepts it and every artifact URL returns 200. Defaults are truthful: front-view geometry, landmark-hull texture mask, segmentation off, fusion off, scale null.
 
-## 1. Injection (composition module is Person 1's)
+## 1. Dedicated API entrypoint
 
-```python
-from ai.reconstruct import FaceVerseAdapter
-from services.api.main import create_app
-
-adapter = FaceVerseAdapter()   # optional: FaceVerseAdapter(policy=ViewPolicy(...))
-adapter.warmup()               # loads FaceVerse + MediaPipe once (~4–6 s); optional
-app = create_app(adapter=adapter)
-```
+Use the RTX 5070 / WSL2 environment from [ai/README.md](README.md) on a private network with exact frontend CORS origins in `NOSE_ALLOWED_ORIGINS`.
 
 ```bash
-~/workspace/rhino-ai/.venv/bin/python -m uvicorn <composition_module>:app --workers 1
+~/workspace/rhino-ai/.venv/bin/python -m uvicorn services.api.compose_ai:app --host 0.0.0.0 --port 8000 --workers 1
 ```
 
-- Signature matches `ReconstructionAdapter`; the backend passes `front_path`, `right_45_path`, `left_45_path`, optional `right_profile_path`, `left_profile_path`, `video_path`, and `output_dir`.
-- One process, one worker: the model is a process-wide singleton on the GPU.
-- Upstream code and weights live outside git: `~/workspace/rhino-ai/FaceVerse_v4` (override `FACEVERSE_V4_DIR`). Setup: `ai/README.md`.
+- The first job initializes CUDA and constructs `ai.reconstruct.FaceVerseAdapter` lazily. Its runner stays cached in one process. The API serializes adapter calls.
+- The adapter accepts the three required views plus optional profile/video paths and the output directory. Keep the upstream Git checkout and weights outside this repository under `FACEVERSE_V4_DIR` (defaults to `~/workspace/rhino-ai/FaceVerse_v4`).
+- Local CPU contract tests cover composition and error routing. Prior GPU measurements below are Person 3's handoff results. End-to-end acceptance of this candidate and the dedicated entrypoint on RTX 5070 is pending.
 
-### Errors
+| Situation | Job error |
+|---|---|
+| Required view fails face-count, yaw, sharpness or face-size checks | `invalid_view`, semantic stage `validating`, fixed Turkish re-upload message. `ViewValidationError.problems` stays internal. |
+| Optional profile fails view checks | Skipped in the adapter and listed in metadata. |
+| Optional runtime, CUDA or required checkpoint unavailable | `adapter_unavailable` |
+| Unexpected inference or result validation failure | `reconstruction_failed` |
 
-| Situation | Adapter raises | Backend today (`services/api/main.py` `run_job`) |
-|---|---|---|
-| CUDA missing / FaceVerse files missing / segmentation flag on but model file missing | `AdapterUnavailable("cuda_unavailable" \| "checkpoint_missing")` | `adapter_unavailable`, "AI adaptörü henüz hazır değil." |
-| Required view unusable: not exactly one face, too blurry, face too small, head yaw outside the role's range (incl. photos in the wrong slot) | `ai.view_validation.ViewValidationError` (a `ValueError`) with `.problems = {view: [reasons]}` | `reconstruction_failed`, generic "Model üretilemedi; tekrar deneyin." (redacted, no path or stack) |
-
-Verified end-to-end: swapping the two 45° photos fails in 0.9 s with the redacted `reconstruction_failed`. Roles are never swapped automatically.
-
-**Recommendation for Person 1 (later API change, not done here):** in `run_job`, map `isinstance(exc, ViewValidationError)` to a new code such as `invalid_view` with stage `validating`, and a fixed per-view message built only from `exc.problems.keys()` (e.g. "Sağ 45° fotoğrafı uygun değil; yeniden çekin."). Do not echo the reason strings verbatim if you prefer a fixed vocabulary; they contain only view names and numbers, no paths. Add the code to `docs/frontend-backend-handoff.md` for Person 2.
+The required view roles stay fixed. Earlier RTX 5070 testing of swapped photos used the previous generic error mapping. The new API keeps the actual job transition history and redacts paths and raw exception details.
 
 ## 2. Return value / artifacts
 
@@ -114,7 +105,7 @@ Honest stage fields: `geometry_source: front_view_fit`, `multiview_fusion: off`,
 
 ## 10. Open items for the Team Lead
 
-1. **View errors are generic** (`reconstruction_failed`); see the recommendation in §1.
+1. **GPU API acceptance**: run this candidate via the dedicated RTX 5070 command in §1, including a required-view rejection and successful frontend export.
 2. **Width flips**: fixed on `fix/width-deformation-safety` (verified above); closes once that branch is merged.
 3. **Centerline list**: should the contract carry an explicit centerline vertex list instead of exact-equal x? Then the adapter could drop the centerline snap.
 4. **Scale**: stays null until a measured reference and exported endpoint mapping exist (`docs/scale-calibration-decision.md` on Person 1's branch). The AI side exports no eye/pupil landmarks yet.

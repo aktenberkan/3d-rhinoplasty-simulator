@@ -28,6 +28,10 @@ if str(FACEVERSE_DIR) not in sys.path:
     sys.path.insert(0, str(FACEVERSE_DIR))
 
 
+class FaceCountError(ValueError):
+    """Landmark detection did not find exactly one face in the view."""
+
+
 @dataclass
 class ViewFit:
     """FaceVerse fit of one photo. Arrays are numpy, batch dim removed."""
@@ -108,7 +112,7 @@ class FaceVerseRunner:
         n_faces, lms, box, eyes = self.detect(img_rgb)
         timings["landmarks_ms"] = (time.perf_counter() - t) * 1000
         if n_faces != 1:
-            raise ValueError(f"{name}: expected exactly 1 face, found {n_faces}")
+            raise FaceCountError(f"{name}: expected exactly 1 face, found {n_faces}")
 
         if self.device.type == "cuda":
             torch.cuda.synchronize()

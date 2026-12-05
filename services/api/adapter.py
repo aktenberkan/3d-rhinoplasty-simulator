@@ -7,6 +7,10 @@ class AdapterUnavailable(RuntimeError):
     pass
 
 
+class InvalidViewError(ValueError):
+    """A required input photo failed the adapter's view validation."""
+
+
 class ReconstructionAdapter(Protocol):
     def reconstruct_subject(
         self,

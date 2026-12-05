@@ -41,7 +41,15 @@ The JSON Schemas under `shared/contracts/` are the source of truth for cross-mod
 
 ## Implemented Team Lead foundation
 
-`create_app(adapter=None, runtime_root=..., outputs_root=..., max_file_bytes=..., max_request_bytes=..., min_dimension=..., allowed_origins=...)` composes one app. No adapter import from `ai/` is guessed: default `UnavailableAdapter` raises `AdapterUnavailable`. A synchronous Python Protocol provides the real Person 3 injection seam. Multiple requests share one worker lock; FastAPI runs synchronous background adapter work in a thread so status/health remain readable. Do not run multiple Uvicorn workers: registries are local memory, not cross-process.
+`create_app(adapter=None, runtime_root=..., outputs_root=..., max_file_bytes=..., max_request_bytes=..., min_dimension=..., allowed_origins=...)` composes one app. The default `services.api.main:app` uses `UnavailableAdapter` and reports `not_ready`. The dedicated `services.api.compose_ai:app` uses the same factory and lazily delegates to Person 3's FaceVerse adapter. Multiple requests share one worker lock; FastAPI runs synchronous background adapter work in a thread so status/health remain readable. Do not run multiple Uvicorn workers: registries are local memory, not cross-process.
+
+On the private RTX 5070 / WSL2 host, use Python 3.9.25, the existing API/dev pins plus the optional AI layer, and the external FaceVerse checkout and weights from [AI setup](../ai/README.md). Set explicit `NOSE_ALLOWED_ORIGINS` and run:
+
+```bash
+python -m uvicorn services.api.compose_ai:app --host 0.0.0.0 --port 8000 --workers 1
+```
+
+Composition health reports `adapter_configured` before any job runs. RTX 5070 end-to-end acceptance of the dedicated app is pending. The default FaceVerse pipeline uses front-view geometry and accepted side views for texture. Fusion and segmentation default off, video is recorded as unused, and scale stays null pending calibration.
 
 Inputs are fully body-size bounded before multipart parsing and then validated by MIME, actual image format/readability, dimensions and file size. Body buffering has a maximum of 80 MiB plus parser overhead; this is a local single-user MVP rather than a general internet upload service. JPEG/PNG validation uses Pillow. Video support checks MP4 header only; actual decoding/quality remains adapter work. Filenames are generated from known slots inside UUID directories, never from uploaded names. `consent=true` is required. Inputs and outputs must be separate nonnested roots.
 

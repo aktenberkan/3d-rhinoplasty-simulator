@@ -16,7 +16,7 @@ Development: `http://127.0.0.1:8000`. Windows host: `http://<Windows-private-LAN
 | `GET /api/v1/jobs/{job_id}/result` | 200 only for validated ready output; pending or failed 409; unknown 404 |
 | `GET /files/{path}` | Only registered validated output artifacts, 404 otherwise; no raw inputs |
 
-Multipart fields: required `front`, `right_45`, `left_45`; optional `right_profile`, `left_profile`, `video`; **`consent=true` required**. Images must be readable JPEG (`image/jpeg`) or PNG (`image/png`), dimensions 128–8192 on each axis, nonempty, at most 10 MiB each. Filename is ignored for storage. MP4 (`video/mp4`) is optional, same per-file limit; only its container header is checked before adapter-level validation. Total multipart body including overhead must be at most 80 MiB, including chunked uploads. Bad/missing inputs return 400, oversized uploads 413. Size/dimension settings are explicit `create_app` arguments if Team Lead revises them.
+Multipart fields: required `front`, `right_45`, `left_45`; optional `right_profile`, `left_profile`, `video`; **`consent=true` required**. Images must be readable JPEG (`image/jpeg`) or PNG (`image/png`), dimensions 128–8192 on each axis, nonempty, at most 10 MiB each. Filename is ignored for storage. MP4 (`video/mp4`) is optional, same per-file limit; the API checks its container header and the current FaceVerse adapter records it as unused. Total multipart body including overhead must be at most 80 MiB, including chunked uploads. Bad/missing inputs return 400, oversized uploads 413. Size/dimension settings are explicit `create_app` arguments if Team Lead revises them.
 
 ## Job and errors
 
@@ -40,7 +40,9 @@ Example job shape:
 
 States: `validating` validates upload contents; `queued` waits for the single adapter lock; `reconstructing` runs the real adapter (including its texture work); `texturing` verifies completed textured artifacts returned by that adapter; `ready` means validated files are published; `failed` is terminal. The current synchronous adapter seam cannot report live texture progress: do not present the backend `texturing` label as measured AI texture progress. For live stage reporting coordinate a callback extension later. State transitions may occur between polls; poll every 700–1000ms and stop on ready/failed.
 
-HTTP errors use `{"error":{"code":"...","stage":"...","message":"..."}}`. Show `message`, handle `code`, never expect stack traces. Failed result requests return the original redacted job error with 409. Known codes include `missing_photos`, `consent_required`, `empty_file`, `unsupported_format`, `mime_mismatch`, `invalid_image`, `invalid_dimensions`, `invalid_video`, `file_too_large`, `request_too_large`, `adapter_unavailable`, `reconstruction_failed`, `not_ready`, `job_not_found`, `artifact_not_found`. Malformed form types use `invalid_input`.
+HTTP errors use `{"error":{"code":"...","stage":"...","message":"..."}}`. Show `message`, handle `code`, never expect stack traces. Failed result requests return the original redacted job error with 409. Known codes include `missing_photos`, `consent_required`, `empty_file`, `unsupported_format`, `mime_mismatch`, `invalid_image`, `invalid_dimensions`, `invalid_video`, `file_too_large`, `request_too_large`, `adapter_unavailable`, `invalid_view`, `reconstruction_failed`, `not_ready`, `job_not_found`, `artifact_not_found`. Malformed form types use `invalid_input`.
+
+`invalid_view` means a required photo failed FaceVerse's angle or quality checks. Render the API's fixed Turkish message and let the user replace the photo. The job is `failed` with semantic stage `validating`, and its history still includes `queued` and `reconstructing`. Failed result requests remain HTTP 409. The existing string error code and upload panel support this response. Invalid optional profiles are skipped. API mode loads backend artifacts only. The ICT head template and its metadata are for mock mode.
 
 ## Ready result
 

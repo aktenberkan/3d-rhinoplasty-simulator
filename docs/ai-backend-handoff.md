@@ -1,10 +1,10 @@
 # Person 3 → backend handoff
 
-Status: **interface only**. The default service has no AI implementation. Never treat synthetic test outputs as participant reconstruction. Person 3 owns all inference, fitting, landmark correspondence and texture generation under `ai/`.
+Status: the dedicated API composes Person 3's `ai.reconstruct.FaceVerseAdapter`. Person 3 owns inference, fitting, landmark correspondence and texture generation under `ai/`. RTX 5070 end-to-end acceptance of this composition is pending.
 
 ## Injection and signature
 
-The backend defines `services.api.adapter.ReconstructionAdapter`. Implement a wrapper with this public method (the upstream internal API is not assumed):
+The backend defines `services.api.adapter.ReconstructionAdapter`. The FaceVerse adapter implements this public method:
 
 ```python
 def reconstruct_subject(
@@ -15,17 +15,15 @@ def reconstruct_subject(
     ...
 ```
 
-Paths are generated, validated local paths; three photos are required, optional fields are `None`. Do not rename/move caller inputs. The backend serializes adapter calls and deletes input directories when a job finishes/fails. Copy nothing into public artifacts except approved outputs. MP4 is only container-header checked by the API: decoding, duration/5–10s policy, quality, pose, face count and landmark validation belong to this adapter. Return only after real photo texturing and export finish.
+Paths are generated, validated local paths; three photos are required, optional fields are `None`. Do not rename/move caller inputs. The backend serializes adapter calls and deletes input directories when a job finishes/fails. Copy nothing into public artifacts except approved outputs. The API checks the MP4 container header. This adapter records a provided video as unused. It checks photo pose, face count and landmarks before texturing. The adapter returns after photo texturing and export finish.
 
-After implementing the real wrapper, compose it from a Team Lead-owned entrypoint:
+On the trusted GPU host, activate the Python 3.9.25 environment configured in [ai/README.md](../ai/README.md). Keep the API/dev lockfiles and install the optional AI layer there. Use an external Git checkout of FaceVerse V4 with its built Sim3DR extension, required data files and NVIDIA CUDA support. Set `FACEVERSE_V4_DIR` if the checkout differs from `~/workspace/rhino-ai/FaceVerse_v4`.
 
-```python
-from services.api.main import create_app
-# Import the actual Person 3 wrapper only once its real name is agreed.
-app = create_app(adapter=verified_adapter_instance)
+```bash
+python -m uvicorn services.api.compose_ai:app --host 0.0.0.0 --port 8000 --workers 1
 ```
 
-Run that module with `python -m uvicorn <composition_module>:app --workers 1`. This is a documented injection seam, not an existing working AI startup command. The default `services.api.main:app` remains unavailable until that integration is made. `health.model_status: adapter_configured` means an object was injected, not that checkpoint/inference was tested.
+Restrict access to the private/trusted network and set `NOSE_ALLOWED_ORIGINS` to the exact frontend origins. The compose app defers runtime imports and CUDA initialization until the first job, then reuses the FaceVerse adapter and its process-wide runner. `adapter_configured` and `adapter_available: true` indicate injection only. The default `services.api.main:app` reports `not_ready` and `adapter_unavailable`.
 
 ## Return value and files
 
@@ -87,6 +85,6 @@ Default scale is `{"unit":"mm_estimated","mm_to_world":null,"source":"pending_ca
 
 ## Failure and acceptance
 
-Raise `AdapterUnavailable` if the adapter/checkpoint cannot actually run. Other exceptions become a redacted `reconstruction_failed` job; stack traces/private paths are not exposed. Invalid output prevents publication and removes that job's output directory. Preserve diagnostic logs only in the approved private environment.
+An unavailable runtime or checkpoint produces `adapter_unavailable`. A required photo rejected by FaceVerse's face-count, yaw, sharpness or size checks raises `ViewValidationError`, an `InvalidViewError` at the adapter boundary. The API returns `invalid_view` with semantic stage `validating` and a fixed Turkish re-upload message. Job history still records `validating → queued → reconstructing → failed`. Rejected optional profiles are skipped. Other inference or validation errors become redacted `reconstruction_failed` jobs. The API never echoes internal view details, filenames, paths or stack traces. Invalid output prevents publication and removes that job's output directory. Preserve diagnostic logs only in the approved private environment.
 
 Real acceptance: three approved views → genuine personal GLB with projected-photo texture → masks/landmarks tied to exported buffers → `/result` ready → slider/export checks → independent texture/likeness review. Include branch/commit, exact startup, output mapping, timing, VRAM/RAM and checkpoint licence evidence in the handoff. This acceptance has **not** been run.
