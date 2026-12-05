@@ -59,7 +59,15 @@ Open small PRs into `integration`. Promote a tested release from `integration` t
 
 ## Local development
 
-The Team Lead foundation is implemented: shared schema validation, six pure NumPy deformation controls, upload validation, in-memory jobs and registered output serving. **The AI adapter is not connected**: normal reconstruction requests end in `adapter_unavailable`; no face is synthesized by the API. Frontend remains owned by Person 2.
+**FLAME migration:** the dedicated API now defaults to the independent FLAME 2023 Open
+shared-identity fitting pipeline. Real-photo CPU/MPS diagnostics and textured GLBs run;
+reviewed anatomical mappings/ROIs, calibrated scale, real API-to-viewer acceptance and
+RTX 5070 measurements remain pending. Unverified mappings never produce a production
+ready result. Start with the [FLAME runbook](docs/flame2023-open-runbook.md),
+[measured status](docs/experiments/flame2023-open-status.md) and
+[license inventory](docs/flame2023-open-licenses.md). FaceVerse is explicit legacy only.
+
+The Team Lead foundation is implemented: shared schema validation, six pure NumPy deformation controls, upload validation, in-memory jobs and registered output serving. The generic `services.api.main:app` is intentionally unavailable; the dedicated `services.api.compose_ai:app` composes FLAME and requires reviewed assets before a result can be ready. Frontend remains owned by Person 2.
 
 Use Python 3.9.25 and the exact locks. Inspect an existing environment before installing; do not sync these locks into Person 3's established AI environment. For a new backend environment:
 

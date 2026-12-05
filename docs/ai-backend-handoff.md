@@ -1,5 +1,15 @@
 # Person 3 → backend handoff
 
+Current default: `services.api.compose_ai:app` is FLAME 2023 Open. See
+[FLAME runbook](flame2023-open-runbook.md) and
+[measured migration status](experiments/flame2023-open-status.md).
+The FaceVerse setup below is retained as legacy reference; its explicit entry point
+is `services.api.compose_faceverse_legacy:app`. It is never an automatic fallback.
+FLAME anatomical review, justified scale, real six-tool/API acceptance and RTX timing
+remain pending; local real-photo diagnostic output is explicitly unverified.
+
+## Legacy FaceVerse handoff
+
 Status: the dedicated API composes Person 3's `ai.reconstruct.FaceVerseAdapter`. Person 3 owns inference, fitting, landmark correspondence and texture generation under `ai/`. RTX 5070 end-to-end acceptance of this composition is pending.
 
 ## Injection and signature

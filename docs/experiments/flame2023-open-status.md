@@ -76,3 +76,171 @@ requires access to the actual NVIDIA host. Residual remains off without independ
 registered 3D evidence. Optional video is not implemented.
 
 Do not declare the end-to-end goal complete until all these gates pass.
+
+## WP2–WP7 initial local evidence (MediaPipe 0.10.20, 6 December 2026)
+
+The earlier remaining-gate list describes acceptance, not missing implementation:
+code is now present for local MediaPipe observation/quality/pose checks, reviewed
+barycentric mapping, shared-identity staged optimization, bounded optional residual,
+reviewed ROI import, CPU z-buffer visibility, generated UV charts, own-photo blending,
+embedded-texture GLB roundtrip, final-buffer region binding and lazy FLAME API composition.
+The frontend change only replaces fake API percentages with stage numbers; existing
+six-tool/camera/compare/export code is preserved and regression-tested.
+
+All 510 images were preprocessed in 8.24 s on Apple M4. One face in all 306 required
+front/oblique images; 26 of 204 profiles yielded detections; 178 profiles had no face.
+After calibrating yaw polarity from all 102 triplets, five additional profiles fail
+angle checks: 183 total rejected images, all optional profiles. Raw yaw medians:
+front −0.344°, right45 +36.121°, left45 −35.510°. These are detector estimates, not
+calibrated photo angles; nominal labels remain priors. Twelve development contact
+sheets and a manual 16-point 2D panel support review. Profile coverage is insufficient
+for a claimed five-view acceptance benchmark.
+
+Berkan explicitly owns correspondence/ROI approval. Private candidates for all six
+nasal points, face anchors and colored geodesic ROIs are generated on the actual
+model surface. All remain `unverified`. Mirror hypotheses are geometric candidates,
+not established topology pairs. CLI diagnostics accept an explicit unverified flag;
+production never does. Surface/2D panels were exercised in local Chrome: 13 points,
+six views, unverified draft export, hidden manual points default invisible, zero JS
+errors, external requests blocked. No point/ROI annotations or generated artifacts
+are committed.
+
+### Real London diagnostic, not acceptance evidence
+
+Three development identities, fixed seed/config, 160 total steps per A/B/C. Left45
+is excluded from optimization. A uses front; B/C use front+right45. Fixed holdout
+nuisance is initialized from detector/template alignment before fitting, identical
+across candidates. It confounds pose/camera and geometry error. These numbers use
+unreviewed correspondence and self-occlusion weights, and are not reliable anatomical
+nose metrics or true 3D accuracy. No locked-test tuning or scan supervision occurred.
+
+| Diagnostic | Mean holdout face NME/IOD | Mean holdout nose NME/IOD |
+|---|---:|---:|
+| A front only | 0.179457 | 0.098784 |
+| B shared identity | 0.172289 | 0.082012 |
+| C nose weighted | 0.171360 | 0.083580 |
+
+C does not improve nasal error over B in this small diagnostic. Production therefore
+uses generic shared-identity fitting by default; `FLAME_ENABLE_NOSE_AWARE=1` additionally
+requires reviewed holdout evidence in the mapping. `FLAME_FIT_CONFIG` controls stages,
+weights/priors/budget and is recorded. No residual is enabled or trained.
+
+Separately refitted all three required views per person produced person-conditioned
+FLAME geometry and photo-textured GLBs. Per-subject coefficients/descriptors differ;
+this is not a template-only export. Current UV bake has 62.42%, 63.61%, 63.14% photo
+coverage of occupied texels; remaining texels are explicitly gray/unobserved. Inspect
+hair/ear/back-head boundaries, nostrils and neck/shirt projection. It is not complete
+texture or independently approved likeness.
+
+Latest CPU run: 48.13 s total for three A/B/C evaluations, three additional full-view
+fits/textures/exports and QA renders; peak process RAM 974.4 MiB. A fits 0.29–0.71 s,
+B 0.54–0.60 s, C 0.55–0.59 s at this 160-step workload; texture/export ~7 s/person.
+These exclude upload-to-editable viewer timing and cannot establish the speed bonus.
+One-person MPS A/B/C plus full-view output: 31.50 s, peak process RAM 1237.6 MiB;
+A/B/C fitting 5.50/5.26/3.41 s. MPS model forward/backward smoke: finite output and
+all parameter gradients, shape 3×5023×3, 3.65 s including initialization, 26.0 MiB
+current MPS allocation (not peak VRAM). CUDA/RTX 5070: **not measured**; Berkan will
+run C's handoff later. CPU is the recommended local small-fit device.
+
+Private artifacts:
+- `/tmp/flame2023-private/inventory.json`, `manifest.json`, `environment.json`.
+- `/tmp/flame2023-private/london-qa/index.html` (12×5 contact sheet QA).
+- `/tmp/flame2023-private/nose-review/index.html`, `surface_picker.html`, six point sheets,
+  `manual_2d_subject_037b30ed455e.html`.
+- `/tmp/flame2023-private/benchmark-cpu-v2-unverified/report.json`, per-subject A/B/C
+  reprojection overlays, geometry sheets, fullview_UNVERIFIED.glb and photo atlas.
+- `/tmp/flame2023-private/benchmark-mps-unverified/` and `mps-smoke.json`.
+
+### Local verification
+
+Full Python suite: **188 passed, 2 skipped**, zero failures (the two unavailable legacy
+assets: FaceVerse checkpoint and selfie multiclass segmentation model). Real Open
+asset test is included, not skipped. One expected synthetic width-attenuation warning.
+Explicit lint covers new AI modules even though the older root config excludes `ai/`.
+Frontend build passes; deformation parity **346/346**, zero failures. Local Chrome
+suite passes **31 exports**, invalid-GLB rejection, undo/reset, immutable baseline,
+null-scale guard, stale masks, API retry/no-demo-fallback and nine responsive screen
+checks. These browser acceptance artifacts are synthetic, not real FLAME six-tool proof.
+
+Mac wheel packaging caveat: `uv pip check` flags MediaPipe 0.10.20 as built for a
+different platform: its installed WHEEL metadata says x86_64, while the official
+universal2 wheel's actual extension contains both arm64 and x86_64. Actual native
+arm64 preprocessing/tests work; no wheel metadata was patched. The snapshot is not
+a claim that this packaging diagnostic passed. New clean-environment production
+acceptance and C's Linux/CUDA wheel check remain required.
+
+See `docs/flame2023-open-runbook.md` for reproduction, review file formats, GPU handoff
+and remaining acceptance gates; `docs/flame2023-open-licenses.md` records model/data,
+auxiliary weights/code and QA-only PDF license boundaries. No overall completion is
+claimed while reviewer, scale, real product and RTX acceptance gates remain open.
+
+
+## Native ARM64 runtime and provenance follow-up
+
+Code commit `16440a7` follows `198c09c` (asset audit), `c5b4d38` (decoder/fitter),
+`0e41c87` (texture/API) and `32e5158` (QA/benchmark). Branch remains
+`experiment/flame2023-open-pipeline` in the same isolated worktree. No other worktree
+was changed; original frontend-deformation dirty state and both original asset hashes
+were checked again and preserved.
+
+The earlier wheel packaging caveat is resolved for current development: a new
+`/tmp/rhino-flame-native` Python 3.11.18 environment uses MediaPipe **0.10.32** with
+the official native ARM64 wheel, absl-py 2.3.1 and flatbuffers 25.9.23. It contains
+58 compatible packages: **uv pip check passes**. JAX, protobuf and PDF tools are not
+needed in the new snapshot. The old environment is preserved, not mutated into C's
+runtime. The current `requirements-flame-macos.txt` records the new native stack;
+`requirements-flame.in` is aligned with existing API pins. C's CUDA stack remains
+separate and unmeasured.
+
+Native preprocessing of all 510 images took **8.74 s**: 332 single-face detections,
+178 no-face profiles, seven further profile angle rejections (185 total rejected
+images). All 306 required front/oblique images detect successfully. Detector yaw
+medians: front −0.371°, right45 +36.037°, left45 −35.467°. Twelve private QA sheets are
+at `/tmp/flame2023-private/london-qa-native32/index.html`. The change in profile counts
+is runtime sensitivity, not a geometric improvement.
+
+A separate three-subject diagnostic uses **front + right45 + left45 for B/C** and
+holds out **right_profile**. Subjects were selected only for development split and
+valid detector/view observations, not by error. It took 49.19 s including separate
+full-view textures and QA; peak process RAM 958.1 MiB. Unverified mean profile NME:
+
+| Candidate | Face NME / apparent profile IOD | Nose NME / apparent profile IOD |
+|---|---:|---:|
+| A front only | 0.466544 | 0.238559 |
+| B three-view shared identity | 0.463796 | 0.179039 |
+| C nose weighted | 0.465667 | 0.180845 |
+
+These large errors **do not pass likeness acceptance**. Profile pose initialization,
+foreshortened IOD, inferred visibility and unreviewed landmark correspondence confound
+them. They must not be compared directly with the earlier oblique-holdout table.
+The private report is `/tmp/flame2023-private/benchmark-native32-profile-unverified/report.json`.
+C again does not show an average nasal gain over B; production nose weighting stays off
+pending reviewed evidence. No five-view acceptance is claimed.
+
+The actual model topology now also reports three index-connected components, 62
+boundary edges, zero nonmanifold edges, zero inconsistent internal-edge winding,
+zero unreferenced vertices and zero invalid vertex normals. FLAME is not relabelled
+as a watertight solid; no arbitrary caps/remeshing were added. Global self-intersection
+remains unmeasured. A private global mirror hypothesis matches 9812/9976 faces;
+all 624 faces incident to the candidate nasal ROI match, but this does not establish
+anatomical review or a production-ready width mapping.
+
+Current full Python suite: **192 passed, 2 skipped**, one expected synthetic width
+attenuation warning. Explicit AI/script lint passes. New checks reject stale archive
+hashes, invalid profile roles, split leakage, missing identity optimization and absent
+holdout observations masquerading as zero error. API and benchmark metadata now
+include source-content hash, exact commit/branch/dirty state, runtime versions and
+auxiliary model hash/license. New private parameter checkpoints include nuisance
+parameters as well as identity.
+
+Actual localhost Uvicorn HTTP smoke on `services.api.compose_ai:app`: health 200,
+synthetic upload 202, actual missing-review job fails as `adapter_unavailable`, result
+409, no generic ready output, no paths in errors, private input/output dirs cleaned.
+Evidence: `/tmp/flame2023-private/http-smoke/report.json`. This is a **synthetic HTTP
+failure-path test**, not a real person reconstruction or product-ready acceptance.
+The server was stopped after the test. Native environment report:
+`/tmp/flame2023-private/environment-native32.json`.
+
+Next required decisions remain Berkan's point/ROI/frame/visibility review, a justified
+scale, corrected profile/camera evaluation, real six-tool/API acceptance and C's RTX
+cold/warm/end-to-end measurements. The overall goal remains incomplete.
