@@ -23,8 +23,9 @@ export const CAMERA_PRESETS: CameraPreset[] = [
   { key: 'rightProfile', short: 'Sağ Profil +90°', label: 'Sağ Profil (+90°)', position: [-D, 0, 0] },
   { key: 'left45', short: 'Sol -45°', label: 'Sol Çapraz (-45°)', position: [D45, 0, D45] },
   { key: 'leftProfile', short: 'Sol Profil -90°', label: 'Sol Profil (-90°)', position: [D, 0, 0] },
-  // Slightly in front so "up" stays well defined and the nostrils face the camera.
-  { key: 'bottom', short: 'Alt', label: 'Alt Görünüm (Bazal)', position: [0, -2.7, 0.9] },
+  // Basal view from ~55° below the horizon: nostrils and columella face the camera, and the
+  // chin hides most of the neck cut (straight from below the neck cap would fill the frame).
+  { key: 'bottom', short: 'Alt', label: 'Alt Görünüm (Bazal)', position: [0, -2.45, 1.72] },
 ];
 
 export const PRESET_BY_KEY = Object.fromEntries(CAMERA_PRESETS.map((p) => [p.key, p])) as Record<
