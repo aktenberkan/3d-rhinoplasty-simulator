@@ -855,3 +855,10 @@ input[type="range"] {
 }
 .info-dot:hover, .info-dot:focus-visible { color: var(--primary); outline: none; background: var(--primary-light); }
 .change-caption .caption-muted { color: var(--muted); }
+
+/* Top bar and viewer header: one line at common laptop widths. */
+.viewer-title-group { min-width: 0; }
+.viewer-title-group h2, .viewer-title-group p { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+@media (max-width: 1360px) {
+  .speed-gauge .sg-track { display: none; }
+}

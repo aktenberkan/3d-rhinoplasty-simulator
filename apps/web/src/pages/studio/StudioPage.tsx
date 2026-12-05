@@ -1,4 +1,4 @@
-import { ArrowRight, Circle, Columns2, Crosshair, FileOutput, FlaskConical, Grid3x3, Minus, Move, Palette, Plus, RefreshCw, Ruler, Search, Square, Video, WandSparkles } from 'lucide-react';
+import { Circle, Columns2, Crosshair, FileOutput, FlaskConical, Grid3x3, Minus, Move, Palette, Plus, RefreshCw, Ruler, Search, Square, Video, WandSparkles } from 'lucide-react';
 import { useMemo, useRef, useState } from 'react';
 import { CORE_KEYS, type CoreKey, type ToolKey } from '../../studio/tools';
 import { Topbar } from '../../components/Topbar';
@@ -44,24 +44,11 @@ export function StudioPage({ edit }: { edit: EditedModel }) {
       <Topbar
         title="2. 3D Model Stüdyosu ve Burun Düzenleme"
         actions={
-          <>
-            <div className="subject-chips" title="Denek seçimi (ek kişi bonusu)">
-              <button className="subject-chip active">K1</button>
-              <button className="subject-chip" disabled title="Ek kişi yükleme, 01c ekranı React'e taşınınca açılacak">
-                K2
-              </button>
-              <button className="subject-chip" disabled title="Ek kişi yükleme, 01c ekranı React'e taşınınca açılacak">
-                K3
-              </button>
-            </div>
-            <button className="ghost-btn" onClick={() => setExportOpen(true)} title="GLB · OBJ + doku · JSON">
-              <FileOutput style={{ color: 'var(--primary)' }} aria-hidden /> Dışa Aktar
-            </button>
-            <button className="primary-btn" onClick={() => setStep('compare')}>
-              <span>Karşılaştırmaya Geç</span>
-              <ArrowRight aria-hidden />
-            </button>
-          </>
+          // Compare is reached from the panel's main button and the sidebar; K2/K3 come back
+          // when multi-subject upload exists (the timer already shows K1).
+          <button className="ghost-btn" onClick={() => setExportOpen(true)} title="GLB · OBJ + doku · JSON">
+            <FileOutput style={{ color: 'var(--primary)' }} aria-hidden /> Dışa Aktar
+          </button>
         }
       />
       <section className="studio-workspace">
@@ -69,7 +56,7 @@ export function StudioPage({ edit }: { edit: EditedModel }) {
           <div className="viewer-header">
             <div className="viewer-title-group">
               <h2>Dokulu 3D Kafa Modeli</h2>
-              <p>Bir burun aracına dokunduğunuzda kamera otomatik olarak ilgili referans açısına döner.</p>
+              <p>Bir araç seçince kamera ilgili referans açıya döner.</p>
             </div>
             <div className="viewer-header-right">
               <div className="view-mode-seg">
