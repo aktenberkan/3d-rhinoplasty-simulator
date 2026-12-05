@@ -1,0 +1,63 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+.venv/
+venv/
+env/
+
+# Node / frontend
+node_modules/
+dist/
+build/
+.vite/
+.next/
+
+# Environment and local machine files
+.env
+.env.*
+!.env.example
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+
+# Private user inputs and generated runtime data
+/data/
+/runtime/
+/outputs/**
+!/outputs/README.md
+
+# Downloaded model weights / checkpoints / caches
+/models/checkpoints/
+/models/downloads/
+/models/cache/
+*.pth
+*.pt
+*.ckpt
+*.safetensors
+*.onnx
+*.engine
+*.plan
+
+# Large/intermediate 3D / CV artifacts (keep curated demo assets under assets/ only
+# after confirming their license and size)
+*.npy
+*.npz
+*.ply
+*.obj
+*.mtl
+*.glb
+*.gltf
+
+# Personal media should never be committed accidentally
+*.heic
+*.heif
+*.dng
+*.mov
+*.mp4

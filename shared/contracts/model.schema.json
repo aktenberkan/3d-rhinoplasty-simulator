@@ -1,0 +1,75 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.invalid/schemas/model.schema.json",
+  "title": "Reconstructed 3D Head Model Artifact",
+  "description": "Shared metadata contract for a person-specific, textured, editable 3D head mesh.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "model_id",
+    "subject_id",
+    "coordinate_system",
+    "mesh",
+    "texture",
+    "landmarks",
+    "scale"
+  ],
+  "properties": {
+    "schema_version": { "const": "1.0" },
+    "model_id": { "type": "string", "minLength": 1 },
+    "subject_id": { "type": "string", "minLength": 1 },
+    "coordinate_system": { "const": "RH_Y_UP_Z_FORWARD" },
+    "mesh": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["url", "vertex_count", "face_count"],
+      "properties": {
+        "url": { "type": "string", "minLength": 1 },
+        "format": { "type": "string", "enum": ["glb", "gltf", "obj"] },
+        "vertex_count": { "type": "integer", "minimum": 0 },
+        "face_count": { "type": "integer", "minimum": 0 },
+        "topology_id": { "type": ["string", "null"] },
+        "vertex_order_hash": { "type": ["string", "null"] }
+      }
+    },
+    "texture": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["url", "source"],
+      "properties": {
+        "url": { "type": ["string", "null"] },
+        "source": {
+          "type": "string",
+          "enum": ["projected_user_photos", "provided_texture", "none"]
+        },
+        "uv_available": { "type": "boolean" }
+      }
+    },
+    "landmarks": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["url"],
+      "properties": {
+        "url": { "type": ["string", "null"] },
+        "coordinate_space": { "type": "string", "enum": ["mesh", "image", "normalized_image"] }
+      }
+    },
+    "scale": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["unit", "mm_to_world", "source"],
+      "properties": {
+        "unit": { "const": "mm_estimated" },
+        "mm_to_world": { "type": ["number", "null"], "exclusiveMinimum": 0 },
+        "source": {
+          "type": "string",
+          "enum": ["pending_calibration", "estimated_ipd_assumption", "calibrated_reference", "other"]
+        },
+        "notes": { "type": ["string", "null"] }
+      }
+    },
+    "created_at": { "type": ["string", "null"], "format": "date-time" },
+    "pipeline": { "type": ["object", "null"] }
+  }
+}
