@@ -61,3 +61,16 @@ Thumbs.db
 *.dng
 *.mov
 *.mp4
+
+# Confidential face media and all local model assets
+*.jpg
+*.jpeg
+*.png
+*.webp
+*.bmp
+*.tif
+*.tiff
+*.avi
+*.mkv
+/models/**
+!/models/README.md

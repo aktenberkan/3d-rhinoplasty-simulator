@@ -1,0 +1,10 @@
+# Common Python 3.9 runtime. Pillow matches verified FaceVerse V4 requirements.
+fastapi==0.128.8
+uvicorn==0.39.0
+python-multipart==0.0.20
+numpy==1.26.4
+Pillow==10.2.0
+trimesh==4.12.2
+jsonschema==4.25.1
+rfc3339-validator==0.1.4
+pip==26.0.1

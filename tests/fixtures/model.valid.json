@@ -1,0 +1,23 @@
+{
+  "schema_version": "1.0",
+  "model_id": "synthetic-test",
+  "subject_id": "synthetic",
+  "coordinate_system": "RH_Y_UP_Z_FORWARD",
+  "mesh": {
+    "url": "/files/test/original.glb",
+    "vertex_count": 6,
+    "face_count": 4
+  },
+  "texture": {
+    "url": null,
+    "source": "none"
+  },
+  "landmarks": {
+    "url": null
+  },
+  "scale": {
+    "unit": "mm_estimated",
+    "mm_to_world": null,
+    "source": "pending_calibration"
+  }
+}

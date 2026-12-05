@@ -1,0 +1,19 @@
+{
+  "schema_version": "1.0",
+  "model_id": "synthetic-test",
+  "subject_id": "synthetic",
+  "coordinate_system": "Z_UP",
+  "scale": {
+    "unit": "mm_estimated",
+    "mm_to_world": null,
+    "source": "pending_calibration"
+  },
+  "modifications": {
+    "dorsal_hump_mm": 0,
+    "tip_projection_mm": 0,
+    "tip_rotation_deg": 0,
+    "tip_width_mm": 0,
+    "alar_width_mm": 0,
+    "bridge_width_mm": 0
+  }
+}
