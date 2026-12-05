@@ -251,3 +251,72 @@ def test_nose_stage_preserves_whole_face_budget(fixture_model):
         config=FitConfig(alignment_steps=5, shape_steps=30, nose_steps=20, nose_weight=50, face_nme_budget=0),
     )
     assert np.mean(report["face_nme"]) <= report["nose_stage_face_nme_before"] + 1e-7
+
+
+def test_mesh_integrity_reports_connectivity_normals_and_winding():
+    from ai.flame2023.validation import mesh_integrity
+
+    vertices = np.array(
+        [
+            [0.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [1.0, 1.0, 0.0],
+            [3.0, 0.0, 0.0],
+            [4.0, 0.0, 0.0],
+            [3.0, 1.0, 0.0],
+        ]
+    )
+    faces = np.array([[0, 1, 2], [1, 3, 2], [4, 5, 6]])
+    report = mesh_integrity(vertices, faces, reference=vertices)
+    assert report["index_connected_components"] == 2
+    assert report["invalid_vertex_normals"] == 0 and report["collapsed_faces"] == 0
+    assert report["boundary_edges"] == 7 and report["nonmanifold_edges"] == 0
+    assert report["inconsistent_internal_edge_winding"] == 0
+    reversed_face = faces.copy()
+    reversed_face[1] = reversed_face[1, ::-1]
+    report = mesh_integrity(vertices, reversed_face, reference=vertices)
+    assert report["inconsistent_internal_edge_winding"] == 1
+    # Reference inversion compares geometry under the same ordered faces.
+    changed = vertices.copy()
+    changed[3, 1] = -1
+    report = mesh_integrity(changed, faces, reference=vertices)
+    assert report["inverted_relative_to_reference"] == 1
+
+
+def test_manifest_archive_hash_is_rechecked(tmp_path):
+    from scripts.inspect_london_face_set import verify_manifest_archive
+
+    archive = tmp_path / "changed.zip"
+    archive.write_bytes(b"changed after inventory")
+    with pytest.raises(ValueError, match="archive_hash_mismatch"):
+        verify_manifest_archive(dict(archive_path=str(archive), archive_sha256="incorrect"))
+
+
+def test_provenance_hash_tracks_actual_source_without_git(tmp_path):
+    from ai.flame2023.provenance import code_provenance
+
+    source = tmp_path / "ai" / "flame2023"
+    source.mkdir(parents=True)
+    module = source / "test.py"
+    module.write_text("version = 1\n")
+    first = code_provenance(tmp_path)
+    module.write_text("version = 2\n")
+    second = code_provenance(tmp_path)
+    assert first["source_sha256"] != second["source_sha256"]
+    assert first["source_file_count"] == second["source_file_count"] == 1
+    assert first["commit"] is None and first["git_status"] == "unavailable"
+
+
+def test_alignment_only_cannot_be_advertised_as_identity_fitting(fixture_model):
+    model, mapping, _ = fixture_model
+    with pytest.raises(ValueError, match="identity_optimization_budget_required"):
+        fit(
+            model,
+            mapping,
+            torch.zeros(1, 12, 2),
+            torch.ones(1, 12),
+            torch.ones(1),
+            config=FitConfig(alignment_steps=10, shape_steps=0, nose_steps=0),
+            nose_aware=False,
+        )

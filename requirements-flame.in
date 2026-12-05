@@ -6,17 +6,12 @@ numpy==1.26.4
 scipy==1.13.1
 Pillow==10.2.0
 trimesh==4.12.2
-mediapipe==0.10.20
+mediapipe==0.10.32
 # Additional API/dev dependencies are specified by existing requirements-api/dev.
-# MediaPipe metadata-required deps, pinned even though JAX is not the fitting runtime.
-jax==0.4.30
-jaxlib==0.4.30
-sentencepiece==0.2.0
 # CPU/MPS QA tested with these auxiliary wheels.
-absl-py==2.1.0
+absl-py==2.3.1
 attrs==26.1.0
-flatbuffers==24.3.25
-protobuf==4.25.5
+flatbuffers==25.9.23
 opencv-contrib-python==4.10.0.84
 matplotlib==3.9.4
 sounddevice==0.5.1

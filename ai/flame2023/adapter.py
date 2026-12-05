@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import json
 import os
-import subprocess
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -21,13 +20,14 @@ from services.api.adapter import AdapterUnavailable, InvalidViewError
 from .asset_loader import load_asset
 from .cameras import project
 from .config import FitConfig
-from .detection import FaceDetector, load_rgb, view_problems
+from .detection import TASK_SHA256, TASK_URL, FaceDetector, load_rgb, view_problems
 from .fitting import fit
 from .landmarks import SurfaceLandmarks
 from .mesh_export import export_checked
 from .model import FlameModel
 from .nose_regions import bind_reviewed_regions
 from .parameters import choose_device
+from .provenance import code_provenance, runtime_provenance
 from .texture_projection import bake, triangle_atlas
 from .validation import mesh_integrity
 from .visibility import normals
@@ -74,7 +74,7 @@ class Flame2023OpenAdapter:
                 basis_layout_source=meta["basis_layout_source"],
             ).to(device)
             detector = FaceDetector(os.environ["FACE_LANDMARKER_PATH"])
-        except (ValueError, FileNotFoundError) as exc:
+        except (ValueError, FileNotFoundError, RuntimeError) as exc:
             raise AdapterUnavailable("flame_asset_validation_failed") from exc
         self.atlas = triangle_atlas(arrays["f"])
         self.arrays, self.metadata, self.mapping, self.model, self.detector = (
@@ -187,7 +187,16 @@ class Flame2023OpenAdapter:
                 .numpy()
             )
         integrity = mesh_integrity(canonical, self.arrays["f"], reference=self.arrays["v_template"])
-        if integrity["collapsed_faces"] or integrity["inverted_relative_to_reference"]:
+        if any(
+            integrity[key]
+            for key in (
+                "collapsed_faces",
+                "inverted_relative_to_reference",
+                "invalid_vertex_normals",
+                "nonmanifold_edges",
+                "inconsistent_internal_edge_winding",
+            )
+        ):
             raise ValueError("fitted_mesh_integrity_failed")
         t = time.perf_counter()
         uv, faces, source, size = self.atlas
@@ -252,13 +261,19 @@ class Flame2023OpenAdapter:
         timings["total_backend_ms"] = (time.perf_counter() - start) * 1000
         if device.type == "cuda":
             timings["peak_vram_mb"] = torch.cuda.max_memory_allocated() / 2**20
-        commit = subprocess.check_output(
-            ["git", "rev-parse", "HEAD"], cwd=Path(__file__).resolve().parents[2], text=True
-        ).strip()
+        provenance = code_provenance()
         metadata = dict(
             self.metadata,
             model_repo_commit="not_applicable_official_binary_release",
-            code_repo_commit=commit,
+            code_repo_commit=provenance["commit"],
+            code_provenance=provenance,
+            runtime=runtime_provenance(),
+            landmarker=dict(
+                name="MediaPipe Face Landmarker",
+                task_sha256=TASK_SHA256,
+                source=TASK_URL,
+                license="Apache-2.0",
+            ),
             license_status="CC-BY-4.0 Open model; original decoder",
             coordinate_system=FRAME,
             source_views=[v["name"] for v in views],

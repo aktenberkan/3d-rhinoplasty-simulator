@@ -6,7 +6,7 @@ import json
 import zipfile
 from pathlib import Path
 
-from scripts.inspect_london_face_set import private_output
+from scripts.inspect_london_face_set import private_output, verify_manifest_archive
 
 HTML = r"""<!doctype html><meta charset="utf-8"><title>Private 2D nasal annotation</title>
 <style>body{font:16px system-ui;background:#15191f;color:#eee;margin:24px}canvas{cursor:crosshair}button,input,select{padding:8px;margin:4px}aside{display:inline-block;width:340px;vertical-align:top}pre{white-space:pre-wrap}</style>
@@ -37,6 +37,7 @@ def main():
     p.add_argument("--output", required=True)
     args = p.parse_args()
     manifest = json.loads(Path(args.manifest).read_text())
+    verify_manifest_archive(manifest)
     rows = [r for r in manifest["files"] if r["subject_id"] == args.subject]
     if not rows:
         raise ValueError("unknown anonymous subject")

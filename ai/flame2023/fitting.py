@@ -19,6 +19,8 @@ from .parameters import SubjectParameters
 
 def fit(model, mapping, targets, visible, normalizer, *, yaw_degrees=None, config=None, nose_aware=True):
     config = config or FitConfig()
+    if config.shape_steps + (config.nose_steps if nose_aware else 0) <= 0:
+        raise ValueError("identity_optimization_budget_required")
     if targets.ndim != 3 or targets.shape[-1] != 2 or not torch.isfinite(targets).all():
         raise ValueError("finite [views,landmarks,2] targets required")
     if (

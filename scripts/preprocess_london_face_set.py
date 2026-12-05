@@ -11,7 +11,7 @@ from pathlib import Path
 from PIL import Image, ImageDraw
 
 from ai.flame2023.detection import TASK_SHA256, FaceDetector, load_rgb, view_problems
-from scripts.inspect_london_face_set import private_output
+from scripts.inspect_london_face_set import private_output, verify_manifest_archive
 
 
 def main():
@@ -22,6 +22,7 @@ def main():
     args = p.parse_args()
     out = private_output(Path(args.output) / "summary.json").parent
     manifest = json.loads(Path(args.manifest).read_text())
+    verify_manifest_archive(manifest)
     detector = FaceDetector(args.task)
     rows = []
     panels = defaultdict(list)

@@ -30,10 +30,11 @@ from ai.flame2023.landmarks import SurfaceLandmarks
 from ai.flame2023.mesh_export import export_checked
 from ai.flame2023.model import FlameModel
 from ai.flame2023.parameters import choose_device
+from ai.flame2023.provenance import code_provenance, runtime_provenance
 from ai.flame2023.texture_projection import bake, triangle_atlas
 from ai.flame2023.validation import mesh_integrity
 from ai.flame2023.visibility import normals, rasterize, render_mesh
-from scripts.inspect_london_face_set import private_output
+from scripts.inspect_london_face_set import private_output, verify_manifest_archive
 
 
 def visibility_and_camera(model, mapping, observation, shape):
@@ -94,6 +95,7 @@ def main():
     parser.add_argument("--allow-unverified", action="store_true")
     parser.add_argument("--output", required=True)
     parser.add_argument("--limit", type=int, default=3)
+    parser.add_argument("--subject", action="append", help="Explicit development identity; repeatable")
     parser.add_argument("--steps", type=int, default=180)
     parser.add_argument("--device", default="cpu")
     parser.add_argument(
@@ -101,9 +103,17 @@ def main():
     )
     parser.add_argument("--texture", action="store_true")
     args = parser.parse_args()
+    if args.limit < 1 or args.steps < 4:
+        raise ValueError("positive subject limit and at least four fitting steps required")
     torch.set_num_threads(1)
     out = private_output(Path(args.output) / "report.json").parent
+    if (out / "report.json").exists():
+        raise FileExistsError("benchmark_output_exists: choose a new private run directory")
+    provenance = code_provenance()
+    runtime = runtime_provenance()
+    model_load_started = time.perf_counter()
     manifest = json.loads(Path(args.manifest).read_text())
+    verify_manifest_archive(manifest)
     arrays, asset = load_asset()
     document = json.loads(Path(args.mapping).read_text())
     mapping = SurfaceLandmarks(
@@ -119,12 +129,46 @@ def main():
     def tensor(x):
         return torch.tensor(np.asarray(x), device=device, dtype=torch.float32)
 
-    subjects = sorted({r["subject_id"] for r in manifest["files"] if r["split"] == "development"})[
-        : args.limit
-    ]
+    model_load_seconds = time.perf_counter() - model_load_started
+    if device == "cuda":
+        torch.cuda.reset_peak_memory_stats()
+    development = {r["subject_id"] for r in manifest["files"] if r["split"] == "development"}
+    if args.subject and (not set(args.subject) <= development):
+        raise ValueError("benchmark subjects must belong to the development split")
+    subjects = list(dict.fromkeys(args.subject)) if args.subject else sorted(development)[: args.limit]
+    if any(r["split"] != "development" for r in manifest["files"] if r["subject_id"] in subjects):
+        raise ValueError("identity leakage: subject crosses splits")
     results = []
     start = time.perf_counter()
     failures = []
+
+    def persist_report():
+        (out / "report.json").write_text(
+            json.dumps(
+                dict(
+                    reference_kind="london_2d_only",
+                    ground_truth_3d=False,
+                    mapping_review=document["review_status"],
+                    production_allowed=False,
+                    device=device,
+                    code_provenance=provenance,
+                    runtime=runtime,
+                    model_load_seconds=model_load_seconds,
+                    holdout_role=args.held_out,
+                    peak_vram_mb=torch.cuda.max_memory_allocated() / 2**20 if device == "cuda" else None,
+                    asset=asset,
+                    heldout_policy=f"{args.held_out} excluded; nuisance fixed from detector/template before fitting; no holdout optimizer gradients",
+                    caveat="template/detector bbox alignment and unreviewed landmarks confound scores; not acceptance evidence",
+                    elapsed_seconds=time.perf_counter() - start,
+                    peak_ram_mb=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+                    / (2**20 if platform.system() == "Darwin" else 1024),
+                    subjects=results,
+                    failures=failures,
+                ),
+                indent=2,
+            )
+        )
+
     with zipfile.ZipFile(manifest["archive_path"]) as archive:
         for subject in subjects:
             subject_dir = out / subject
@@ -137,7 +181,7 @@ def main():
                 observation = json.loads(
                     (Path(args.observations) / f"{subject}_{row['view']}.json").read_text()
                 )
-                if not observation["valid"]:
+                if not observation["valid"] or observation.get("problems"):
                     continue
                 photo = load_rgb(io.BytesIO(archive.read(row["zip_member"])))
                 observations[row["view"]] = observation
@@ -152,6 +196,7 @@ def main():
                         missing=sorted(required - cameras.keys()),
                     )
                 )
+                persist_report()
                 continue
             fit_roles = [role for role in ("front", "right_45", "left_45") if role != args.held_out]
             hold = cameras[args.held_out]
@@ -268,7 +313,7 @@ def main():
                 )
                 np.savez(
                     subject_dir / (name + "_private_parameters.npz"),
-                    identity=params.identity.detach().cpu().numpy(),
+                    **{key: value.detach().cpu().numpy() for key, value in params.state_dict().items()},
                 )
                 for yaw in (0, 45, -45, 90, -90):
                     rgb, *_ = render_mesh(neutral, arrays["f"], 320, yaw)
@@ -308,6 +353,10 @@ def main():
                         .cpu()
                         .numpy()
                     )
+                np.savez(
+                    subject_dir / "fullview_PRIVATE_parameters.npz",
+                    **{key: value.detach().cpu().numpy() for key, value in params.state_dict().items()},
+                )
                 uv, ef, source, size = triangle_atlas(arrays["f"])
                 views = [
                     dict(
@@ -340,27 +389,11 @@ def main():
                     production_allowed=False,
                 )
             results.append(dict(subject_id=subject, split="development", candidates=records))
-            (out / "report.json").write_text(
-                json.dumps(
-                    dict(
-                        reference_kind="london_2d_only",
-                        ground_truth_3d=False,
-                        mapping_review=document["review_status"],
-                        production_allowed=False,
-                        device=device,
-                        asset=asset,
-                        heldout_policy="one oblique excluded; nuisance fixed from detector/template before fitting; no holdout optimizer gradients",
-                        caveat="template/detector bbox alignment and unreviewed landmarks confound scores; not acceptance evidence",
-                        elapsed_seconds=time.perf_counter() - start,
-                        peak_ram_mb=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
-                        / (2**20 if platform.system() == "Darwin" else 1024),
-                        subjects=results,
-                        failures=failures,
-                    ),
-                    indent=2,
-                )
-            )
+            persist_report()
+    persist_report()
     print("report", out / "report.json", flush=True)
+    if not results:
+        raise SystemExit("no_subjects_fit: inspect private failure report")
 
 
 if __name__ == "__main__":

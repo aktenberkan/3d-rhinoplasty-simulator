@@ -6,6 +6,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageOps
 
+TASK_URL = "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task"
 TASK_SHA256 = "64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff"
 # Verified on all 102 required-view triplets: raw right_45 median +36.12, left_45 -35.51 degrees.
 # Positive FLAME Y rotation moves the nose toward image +X, matching the right_45 photos.

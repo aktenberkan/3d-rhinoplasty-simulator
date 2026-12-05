@@ -31,6 +31,18 @@ def private_output(path):
     return path
 
 
+def verify_manifest_archive(manifest):
+    """Refuse stale/tampered manifests before any private image observation is reused."""
+    digest = hashlib.sha256()
+    path = Path(manifest["archive_path"]).expanduser()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1 << 20), b""):
+            digest.update(chunk)
+    if digest.hexdigest() != manifest["archive_sha256"] or digest.hexdigest() != EXPECTED_SHA:
+        raise ValueError("dataset_archive_hash_mismatch")
+    return path
+
+
 def image_members(archive):
     for entry in archive.infolist():
         parts = PurePosixPath(entry.filename).parts
