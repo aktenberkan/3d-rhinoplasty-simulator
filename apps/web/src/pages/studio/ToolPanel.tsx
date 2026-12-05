@@ -41,44 +41,44 @@ function ToolSlider({ tool, onActivate, onSelect, blocked }: {
   return (
     <div className={cls}>
       <div className="slider-top">
-        <div className="slider-label-wrap">
-          <label htmlFor={'tool-' + tool.key}>{tool.label}</label>
-          <span className="slider-ref-cam">
-            <Camera aria-hidden /> Ref: {tool.refLabel}
-          </span>
-        </div>
+        <label htmlFor={'tool-' + tool.key}>{tool.label}</label>
+        <span className="slider-ref-cam" title={`Referans görünüm: ${tool.refLabel}`}>
+          <Camera aria-hidden /> {tool.refLabel}
+        </span>
         <span className="slider-val-badge">{formatValue(tool, v)}</span>
       </div>
-      <input
-        id={'tool-' + tool.key}
-        type="range"
-        min={tool.min}
-        max={tool.max}
-        step={tool.step}
-        value={v}
-        disabled={!!blocked}
-        title={blocked ?? undefined}
-        onPointerDown={begin}
-        onFocus={() => onSelect?.(tool.key)}
-        // Window switches also blur; keep the highlight then, clear it only when focus moves on in the page.
-        onBlur={() => document.hasFocus() && onSelect?.(null)}
-        onKeyDown={(e) => {
-          if (!e.repeat && (e.key.startsWith('Arrow') || ['Home', 'End', 'PageUp', 'PageDown'].includes(e.key))) begin();
-        }}
-        onChange={(e) => setParam(tool.key, Number(e.target.value))}
-      />
-      {!tool.noGuard && (
-        <div
-          className="slider-safe-band"
-          title={`Önerilen aralık: ${formatValue(tool, safe.min)} … ${formatValue(tool, safe.max)}`}
-        >
-          <span style={{ left: pct(safe.min) + '%', right: 100 - pct(safe.max) + '%' }} />
+      <div className="slider-row">
+        <span className="slider-limit">{formatValue(tool, tool.min)}</span>
+        <div className="slider-track">
+          <input
+            id={'tool-' + tool.key}
+            type="range"
+            min={tool.min}
+            max={tool.max}
+            step={tool.step}
+            value={v}
+            disabled={!!blocked}
+            title={blocked ?? undefined}
+            onPointerDown={begin}
+            onFocus={() => onSelect?.(tool.key)}
+            // Window switches also blur; keep the highlight then, clear it only when focus moves on in the page.
+            onBlur={() => document.hasFocus() && onSelect?.(null)}
+            onKeyDown={(e) => {
+              if (!e.repeat && (e.key.startsWith('Arrow') || ['Home', 'End', 'PageUp', 'PageDown'].includes(e.key))) begin();
+            }}
+            onChange={(e) => setParam(tool.key, Number(e.target.value))}
+          />
+          {!tool.noGuard && (
+            <div
+              className="slider-safe-band"
+              title={`Önerilen aralık: ${formatValue(tool, safe.min)} … ${formatValue(tool, safe.max)}`}
+            >
+              <span style={{ left: pct(safe.min) + '%', right: 100 - pct(safe.max) + '%' }} />
+              {tool.min < 0 && tool.max > 0 && <i className="slider-zero" style={{ left: pct(0) + '%' }} />}
+            </div>
+          )}
         </div>
-      )}
-      <div className="slider-limits">
-        <span>{formatValue(tool, tool.min)}</span>
-        <span>{tool.min < 0 ? '0' : formatValue(tool, (tool.min + tool.max) / 2)}</span>
-        <span>{formatValue(tool, tool.max)}</span>
+        <span className="slider-limit">{formatValue(tool, tool.max)}</span>
       </div>
       {blocked && (
         <div className="slider-blocked">

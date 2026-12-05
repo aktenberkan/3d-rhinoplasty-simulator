@@ -293,7 +293,7 @@
   padding-right: 4px;
   display: flex;
   flex-direction: column;
-  gap: 11px;
+  gap: 7px;
 }
 
 .sliders-scroll::-webkit-scrollbar { width: 5px; }
@@ -302,14 +302,14 @@
   border-radius: 99px;
 }
 
-.tool-panel { display: none; flex-direction: column; gap: 11px; }
+.tool-panel { display: none; flex-direction: column; gap: 7px; }
 .tool-panel.active { display: flex; }
 
 .slider-item {
   background: #FAFDFE;
   border: 1px solid #E8EFF3;
   border-radius: 12px;
-  padding: 11px 12px;
+  padding: 8px 11px 9px;
   transition: all 0.2s ease;
 }
 
@@ -326,17 +326,19 @@
 
 .slider-top {
   display: flex;
-  justify-content: space-between;
   align-items: center;
-  margin-bottom: 6px;
+  margin-bottom: 4px;
   gap: 8px;
 }
 
-.slider-label-wrap label {
+.slider-top label {
   font-size: 12px;
   font-weight: 700;
   color: var(--text);
-  display: block;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .slider-ref-cam {
@@ -345,7 +347,8 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  margin-top: 1px;
+  margin-left: auto;
+  white-space: nowrap;
 }
 
 .slider-val-badge {
@@ -366,14 +369,24 @@ input[type="range"] {
   cursor: pointer;
 }
 
-.slider-limits {
+.slider-row {
   display: flex;
-  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.slider-track { flex: 1; min-width: 0; }
+.slider-track input[type="range"] { display: block; margin: 0; }
+
+.slider-limit {
+  flex: none;
+  min-width: 34px;
   font-family: 'JetBrains Mono', monospace;
   font-size: 9.5px;
   color: #9AA8B1;
-  margin-top: 4px;
+  white-space: nowrap;
 }
+.slider-row .slider-limit:last-child { text-align: right; }
 
 /* EDITOR FOOTER CONTROLS (UNDO, RESET, COMPARE CTA) */
 .editor-footer {
@@ -672,6 +685,15 @@ input[type="range"] {
   bottom: 0;
   border-radius: 99px;
   background: #CDEBE8;
+}
+/* Small tick where the value is 0 (the original nose). */
+.slider-zero {
+  position: absolute;
+  top: -2px;
+  width: 1px;
+  height: 7px;
+  background: var(--muted);
+  transform: translateX(-50%);
 }
 
 /* LIVE CHANGE CAPTION (deck: "Kemer −8,3 mm: kemer alındı...") */
