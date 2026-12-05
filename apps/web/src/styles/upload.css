@@ -543,7 +543,7 @@
 .next-screen-btn.visible { display: flex; }
 
 @media (max-width: 1140px) {
-  .upload-layout { grid-template-columns: 1fr; }
+  .upload-layout { grid-template-columns: minmax(0, 1fr); }
   .summary-card { position: static; }
 }
 
@@ -661,4 +661,13 @@
   .summary-header { padding-bottom: 8px; }
   .attachment-group-label { margin: 8px 0 5px; }
   .consent-label { margin: 8px 0; }
+}
+
+/* Phones and narrow cards: the ring leaves room for the side angle tags, which sit 34 px outside it. */
+@media (max-width: 600px) {
+  .unified-dropzone { padding-inline: 12px; }
+  .biometric-stage { width: min(248px, calc(100% - 84px)); height: auto; aspect-ratio: 1; }
+  .drop-card, .summary-card { padding: 14px; }
+  .att-tools { flex-wrap: wrap; }
+  .att-row.slot .att-thumb { width: 36px; height: 36px; }
 }
