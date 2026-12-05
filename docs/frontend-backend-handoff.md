@@ -48,7 +48,7 @@ The response contains `job_id`, `status: ready`, `elapsed_ms`, `artifacts`, `mod
 
 `capabilities` contains `editable_mesh`, `photo_projected_texture` and the six tools (`dorsal_hump`, `tip_projection`, `tip_rotation`, `tip_width`, `alar_width`, `bridge_width`). Structural acceptance cannot prove visual likeness or real photo provenance; real integration needs inspection.
 
-No successful production result currently exists. `tests/test_api.py` exercises the ready route using a visibly named **SYNTHETIC-TEST** sphere adapter only; that adapter is never selected by the runtime. Mock UI data must be labelled as mock and must never be submitted as hidden-test reconstruction.
+The default backend adapter remains unavailable in this branch; successful API integration with Person 3 is not claimed. Separately supplied real FaceVerse artifacts have passed local identity/rotation/export QA, documented in [Real FaceVerse validation](width-deformation-safety.md#real-faceverse-validation). `tests/test_api.py` exercises the ready route using a visibly named **SYNTHETIC-TEST** sphere adapter only; that adapter is never selected by the runtime. Mock UI data must be labelled as mock and must never be submitted as hidden-test reconstruction.
 
 ## Slider contract and bridge
 
@@ -70,6 +70,14 @@ Formulas: add independent deltas from baseline. Dorsal hump adds `p*scale*dorsal
 Keep immutable baseline positions. Reset all six values to zero; zero reproduces baseline exactly. Undo stores full parameter snapshots (target at least 20 per master plan), not deformed positions. Recompute from baseline after each undo/reset. Use the supplied `width_pairs` (one-to-one +X/−X index pairs covering all active lateral influence). Paired tip/bridge/combined-alar weights must agree within 1e-12. Reject nonzero width edits without verified pairs (`symmetry_unavailable`); do not infer anatomy from nearest vertices. Mirror displacement preserves an asymmetric baseline; biological correspondence still needs Person 3 review.
 
 Default scale: `{"unit":"mm_estimated","mm_to_world":null,"source":"pending_calibration"}`. Disable nonzero mm edits when coefficient is null; Python raises `ScaleUnavailable.code = scale_unavailable`. Degree-only rotation can work without metric calibration. A positive coefficient requires nonpending source and method/reference/assumption in `notes`; carry these unchanged. Label values “mm (tahmini)”; no clinical precision or surgery-result guarantee.
+
+## Null-scale UI and safety requirements
+
+- When `mm_to_world` is null, the five nonzero `*_mm` controls must be disabled or clearly blocked with “calibration required”; changing a displayed number must not look like an active geometric operation. A restored nonzero mm state must not be shown/exported as an applied edit. The Python guard remains `ScaleUnavailable`, not an automatic fallback coefficient.
+- `tip_rotation_deg` is an independent degree-based control. Local real-mesh −15°/+15° rotation and export/reload passed; this does not validate the mm tools. Geometry rejection still needs an understandable error state.
+- `apply_nose_modifications_with_report` is the reference diagnostic API. If `WidthAttenuationWarning`, `attenuated`, `pair_min_fraction` or `triangle_fraction` indicates a reduced field, show the nominal request separately from the applied result. There is no single measured achieved-mm value after spatial saturation.
+- Do not port the former constant signed displacement shortcut to TypeScript. The bridge must reproduce the complete explicit-pair, smooth distance-aware and triangle-safety behavior, including rejection and diagnostics. This documentation change implements no frontend code.
+- A future reference-input flow needs an actual matched physical measurement or an explicitly chosen, sourced uncertainty-labelled estimate; do not prefill an assumed IPD or infer metric scale from the model size. See [the calibration decision and missing correspondence evidence](scale-calibration-decision.md).
 
 ## Export and timing
 
