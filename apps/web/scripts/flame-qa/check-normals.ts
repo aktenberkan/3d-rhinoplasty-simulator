@@ -1,0 +1,27 @@
+// Synthetic normals are authored independently: zero edits/reset must preserve them exactly.
+import assert from 'node:assert/strict';
+import { BufferAttribute, BufferGeometry } from 'three';
+import { seamGroups, updateEditedGeometry } from '../../src/three/meshTools.ts';
+const base = Float32Array.from([0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, -1, 0, 0, 0, -1, 1]);
+const normals = Float32Array.from(Array.from({ length: 6 }, () => [.3, .4, Math.sqrt(.75)]).flat());
+const geometry = new BufferGeometry();
+geometry.setAttribute('position', new BufferAttribute(base.slice(), 3));
+geometry.setAttribute('normal', new BufferAttribute(normals.slice(), 3));
+geometry.setIndex([0, 1, 2, 3, 4, 5]);
+const groups = seamGroups(base, normals);
+assert.equal(groups.length, 1);
+updateEditedGeometry(geometry, base, normals, base.slice(), groups);
+assert.deepEqual(geometry.attributes.normal.array, normals);
+const changed = base.slice(); changed[5] = .2;
+updateEditedGeometry(geometry, base, normals, changed, groups);
+assert.notDeepEqual(geometry.attributes.normal.array, normals);
+for (let k = 0; k < 3; k++) assert.equal(geometry.attributes.normal.array[k], geometry.attributes.normal.array[9 + k]);
+updateEditedGeometry(geometry, base, normals, base.slice(), groups);
+assert.deepEqual(geometry.attributes.normal.array, normals);
+updateEditedGeometry(geometry, base, normals, null, groups);
+assert.deepEqual(geometry.attributes.normal.array, normals);
+assert.deepEqual(geometry.attributes.position.array, base);
+assert.deepEqual(base, Float32Array.from([0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, -1, 0, 0, 0, -1, 1]));
+assert.throws(() => updateEditedGeometry(geometry, base, normals, new Float32Array(3), groups));
+console.log(JSON.stringify({ zero_edit_normals_preserved: true, reset_normals_preserved: true, changed_seam_normals_joined: true, invalid_size_rejected: true }));
+geometry.dispose();

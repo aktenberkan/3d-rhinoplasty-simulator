@@ -21,7 +21,7 @@ import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js';
 import { LineSegments2 } from 'three/examples/jsm/lines/LineSegments2.js';
 import { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeometry.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
-import { computeSeamlessNormals, quadEdgeIndex, seamGroups } from './meshTools';
+import { quadEdgeIndex, seamGroups, updateEditedGeometry } from './meshTools';
 import { PRESET_BY_KEY, type CameraKey } from './cameraPresets';
 
 export interface Request<T> {
@@ -275,18 +275,7 @@ function HeadPair({ data, afterPositions, shading, onBaseline, splitRefs, highli
 
   // Always recompute "after" from the immutable baseline (never cumulative).
   useLayoutEffect(() => {
-    const attr = afterGeometry.attributes.position;
-    (attr.array as Float32Array).set(afterPositions ?? baseline);
-    attr.needsUpdate = true;
-    if (!afterPositions && baselineNormals) {
-      // Unchanged: reuse the file's normals so before and after shade identically.
-      (afterGeometry.attributes.normal.array as Float32Array).set(baselineNormals);
-      afterGeometry.attributes.normal.needsUpdate = true;
-    } else {
-      // Changed: recompute, then join UV-seam duplicates so no seam line appears.
-      computeSeamlessNormals(afterGeometry, groups);
-    }
-    afterGeometry.computeBoundingSphere();
+    updateEditedGeometry(afterGeometry, baseline, baselineNormals, afterPositions, groups);
   }, [afterGeometry, afterPositions, baseline, baselineNormals, groups]);
 
   return (

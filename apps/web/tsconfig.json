@@ -24,6 +24,7 @@
   "include": [
     "src",
     "vite.config.ts",
-    "scripts/browser-qa/harness.tsx"
+    "scripts/browser-qa/harness.tsx",
+    "scripts/flame-qa/glb-review.tsx"
   ]
 }

@@ -257,3 +257,32 @@ faces/models/previews to GitHub. Legacy/mock results are never substituted in AP
 Final acceptance still requires Berkan's correspondence/ROI review, real FLAME six-tool
 validation with a justified scale, photo/likeness review, profile/manual holdout evidence,
 a clean-environment real API→viewer job and C's RTX 5070 cold/warm/end-to-end run.
+
+
+## Private browser inspection of an existing GLB
+
+Use the actual product GLB parser, HeadViewer and exporter without creating a fake
+API result or bypassing anatomical review:
+
+```bash
+cd apps/web
+npm run check:normals
+node scripts/flame-qa/check-glb.mjs \
+  /private/photo-fit_UNVERIFIED.glb /private/new-browser-report london_2d_fit_unverified
+```
+
+For a model-only smoke test use `official_template_unverified` as the final argument.
+Chrome must be installed. Output must be a new directory outside any Git checkout;
+symlink-resolved ancestors are checked before creating it. Only loopback requests are
+allowed and API calls are blocked. The test starts and closes its own Vite/Chrome
+instances. It captures 12 six-view texture/clay screenshots plus two **unchanged**
+comparison screenshots, verifies zero-edit/reset canvas pixels, reexports the baseline
+and checks positions/faces/UV/texture/material and unchanged normals. The embedded
+1600² photo texture remains local. This is an inspection of a previously generated
+fit, not upload-to-editable timing, clinical scale or likeness acceptance.
+
+Successful private run:
+`/tmp/flame2023-private/browser-photo-fit-normal-fix-v1/index.html`.
+The source is the earlier four-view London development fit; it is still unverified,
+with visible eye/texture misalignment. A successful browser roundtrip does not approve
+that reconstruction or activate candidate ROI masks.

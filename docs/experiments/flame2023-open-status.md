@@ -371,3 +371,37 @@ The original anatomical six-point panel remains
 Production review, real five-view person fitting, likeness/texture acceptance, absolute
 scale and C's RTX5070 cold/warm upload-to-editable measurement remain open. The feature
 branch is not ready to merge as a completed MVP.
+
+
+## Real photo GLB browser integration and zero-edit shading fix
+
+The earlier guarded four-view London fit was loaded through the product's real
+`parseGlb`, `HeadViewer` and `exportModifiedGlb` in local Chrome 158. Source GLB SHA256
+`1292267426624ebd92d6ed4daf8a64c6004626190a8a1f4466bd18be3596fff0`;
+29928 UV-seam vertices, 9976 faces, embedded 1600² photo atlas. No synthetic API ready
+result, third-party request or anatomy approval was introduced. Twelve texture/clay
+standard-view screenshots and two unchanged-baseline comparison screenshots are private.
+The source remains a **four-view, unverified London 2D-only fit**, not a five-view or
+hackathon participant acceptance. Eye alignment/texture ghosting is visibly unresolved.
+
+This test found a real product bug: exporting zero edits recomputed every vertex normal,
+with maximum component difference 1.06386 from the source. The viewer also recomputed
+normals whenever a nonnull position buffer was supplied, including zero slider values.
+Shared `updateEditedGeometry` now preserves authored normals for identical coordinates
+and reset; genuinely changed geometry still recomputes seam-aware normals. Both viewer
+and exporter use it. No positions/topology/UV were changed by this fix.
+
+Regression evidence: synthetic authored-normal zero/edit/reset and seam checks passed;
+actual photo GLB zero-edit and reset viewer screenshots were **pixel identical**; no-edit
+export normals were identical after GLB reload. The exporter independently checks exact
+positions/faces/UV, material/texture signature and nonflipped faces after roundtrip.
+Existing Chrome QA still exports 31 synthetic modified GLBs and passes UI/failure paths.
+Frontend build/typecheck passed (existing bundle-size warning). New private harness is
+included in TypeScript checks; `npm run check:normals` is reproducible without assets.
+No Python change was made; prior 226/2 result belongs to the preceding code phase.
+
+Private final browser report/index:
+`/tmp/flame2023-private/browser-photo-fit-normal-fix-v1/`.
+Raw precommit exploration runs v2–v5 retain their execution metadata. The normal fix
+removes a comparison/export artifact; it does not resolve likeness, approved mappings,
+absolute scale, true five-view fitting or RTX5070 end-to-end measurement.

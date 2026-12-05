@@ -13,3 +13,18 @@ jobs:
       # Official binary and all photos stay private. The real-asset test must skip here.
       - run: python -m pytest -q -rs
       - run: ruff check --no-cache --exclude '' ai/flame2023 scripts/*flame*.py scripts/*london*.py tests/test_flame*.py services/api/compose_ai.py services/api/main.py
+  frontend-contracts:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
+      - run: npm ci
+      - run: npm run build
+      - run: npm run check:normals

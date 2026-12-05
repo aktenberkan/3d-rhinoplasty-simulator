@@ -1,10 +1,10 @@
 // Independent export gate remains in place after deformation safety, as in geometry/export.py.
-import { BufferAttribute, Matrix4, Mesh, type BufferGeometry, type Material, type Texture } from 'three';
+import { Matrix4, Mesh, type BufferGeometry, type Material, type Texture } from 'three';
 import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { validateMesh } from './deform';
 import { assertSelfContainedGlb } from './glbContainer';
-import { computeSeamlessNormals, seamGroups } from './meshTools';
+import { seamGroups, updateEditedGeometry } from './meshTools';
 import { sha256Hex, type ModelSource } from './modelSource';
 
 export class ExportError extends Error {}
@@ -108,8 +108,9 @@ export async function exportModifiedGlb(source: ModelSource, positions: Float32A
   if (countFlippedFaces(base.attributes.position.array, positions, index)) throw new ExportError('Üçgen ters dönüyor veya çöküyor; dışa aktarılamaz.');
   const geometry = base.clone();
   try {
-    geometry.setAttribute('position', new BufferAttribute(positions.slice(), 3));
-    computeSeamlessNormals(geometry, seamGroups(base.attributes.position.array, base.attributes.normal?.array ?? null));
+    const baseline = base.attributes.position.array;
+    const baselineNormals = base.attributes.normal?.array ?? null;
+    updateEditedGeometry(geometry, baseline, baselineNormals, positions, seamGroups(baseline, baselineNormals));
     checkNormals(geometry);
     const material = singleMaterial(source.material);
     const mesh = new Mesh(geometry, material); mesh.name = 'modified_head';

@@ -59,6 +59,31 @@ export function computeSeamlessNormals(geometry: BufferGeometry, groups: Uint32A
   geometry.attributes.normal.needsUpdate = true;
 }
 
+/** Preserve file normals for zero edits/reset; recompute seam normals only for changed geometry. */
+export function updateEditedGeometry(
+  geometry: BufferGeometry,
+  baseline: ArrayLike<number>,
+  baselineNormals: ArrayLike<number> | null,
+  after: Float32Array | null,
+  groups: Uint32Array[],
+): void {
+  const target = geometry.attributes.position;
+  const positions = after ?? baseline;
+  if (positions.length !== baseline.length || target.array.length !== baseline.length) throw new Error('Edited position count mismatch');
+  (target.array as Float32Array).set(positions);
+  target.needsUpdate = true;
+  let unchanged = true;
+  if (after) for (let i = 0; i < baseline.length; i++) {
+    if (baseline[i] !== after[i]) { unchanged = false; break; }
+  }
+  if (unchanged && baselineNormals) {
+    geometry.setAttribute('normal', new BufferAttribute(Float32Array.from(baselineNormals), 3));
+  } else {
+    computeSeamlessNormals(geometry, groups);
+  }
+  geometry.computeBoundingSphere();
+}
+
 /**
  * Edge list for a clean wireframe: drops each quad's diagonal (an edge that is the longest side
  * of both triangles it belongs to). On a triangle-only mesh this keeps most edges.
