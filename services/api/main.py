@@ -135,9 +135,18 @@ def create_app(
             with jobs.worker_lock:
                 jobs.transition(job_id, "reconstructing")
                 out_dir.mkdir(parents=True, mode=0o700, exist_ok=False)
-                result = app.state.adapter.reconstruct_subject(**inputs, output_dir=str(out_dir))
-                # Adapter owns actual texturing. Here we validate its completed textured output.
-                jobs.transition(job_id, "texturing")
+                progress_method = getattr(app.state.adapter, "reconstruct_subject_with_progress", None)
+                if progress_method is not None:
+                    result = progress_method(
+                        progress=lambda state: jobs.transition(job_id, state),
+                        **inputs,
+                        output_dir=str(out_dir),
+                    )
+                else:
+                    result = app.state.adapter.reconstruct_subject(**inputs, output_dir=str(out_dir))
+                # FLAME reports the actual texturing boundary; legacy adapters complete atomically.
+                if jobs.get(job_id)["status"] != "texturing":
+                    jobs.transition(job_id, "texturing")
                 output = validate_result(result, job_id, app.state.artifacts)
                 jobs.transition(job_id, "ready", output=output)
         except Exception as exc:

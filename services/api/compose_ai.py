@@ -1,8 +1,11 @@
-"""Dedicated one-worker API for the FaceVerse CUDA host."""
+"""Default FLAME Open composition; FaceVerse remains an explicit legacy option."""
 
 from __future__ import annotations
 
+import os
+import tempfile
 from importlib import import_module
+from pathlib import Path
 
 from services.api.adapter import AdapterUnavailable, ReconstructionAdapter
 from services.api.main import create_app
@@ -48,4 +51,34 @@ class LazyFaceVerseAdapter:
             raise
 
 
-app = create_app(adapter=LazyFaceVerseAdapter())
+class LazyFlame2023OpenAdapter:
+    def __init__(self):
+        self._adapter = None
+
+    def reconstruct_subject(self, **inputs):
+        try:
+            if self._adapter is None:
+                self._adapter = import_module("ai.flame2023.adapter").Flame2023OpenAdapter()
+            return self._adapter.reconstruct_subject(**inputs)
+        except ModuleNotFoundError as exc:
+            if (exc.name or "").partition(".")[0] in _OPTIONAL_MODULES:
+                raise AdapterUnavailable("flame_runtime_missing") from exc
+            raise
+
+    def reconstruct_subject_with_progress(self, *, progress, **inputs):
+        try:
+            if self._adapter is None:
+                self._adapter = import_module("ai.flame2023.adapter").Flame2023OpenAdapter()
+            return self._adapter.reconstruct_subject(progress=progress, **inputs)
+        except ModuleNotFoundError as exc:
+            if (exc.name or "").partition(".")[0] in _OPTIONAL_MODULES:
+                raise AdapterUnavailable("flame_runtime_missing") from exc
+            raise
+
+
+_private_root = Path(tempfile.gettempdir()) / "rhino-flame-runtime"
+app = create_app(
+    adapter=LazyFlame2023OpenAdapter(),
+    runtime_root=os.getenv("NOSE_RUNTIME_ROOT", str(_private_root / "inputs")),
+    outputs_root=os.getenv("NOSE_OUTPUTS_ROOT", str(_private_root / "outputs")),
+)

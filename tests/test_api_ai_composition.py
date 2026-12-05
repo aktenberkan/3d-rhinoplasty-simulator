@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import pytest
 from fastapi.testclient import TestClient
 
-from services.api import compose_ai
+from services.api import compose_faceverse_legacy as compose_ai
 from services.api.adapter import AdapterUnavailable, InvalidViewError
 from services.api.main import create_app
 from tests.test_api import post
@@ -23,7 +23,7 @@ import sys
 from fastapi.testclient import TestClient
 from services.api.adapter import UnavailableAdapter
 from services.api.main import app as default_app
-from services.api.compose_ai import app, LazyFaceVerseAdapter
+from services.api.compose_faceverse_legacy import app, LazyFaceVerseAdapter
 for module in ("ai", "torch", "mediapipe", "cv2", "faceversev4"):
     assert module not in sys.modules, module
 assert isinstance(app.state.adapter, LazyFaceVerseAdapter)

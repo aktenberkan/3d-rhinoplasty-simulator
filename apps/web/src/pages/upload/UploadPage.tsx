@@ -520,11 +520,13 @@ export function UploadPage() {
                       ? 'Model oluşturulamadı'
                       : 'Model üretiliyor...'}
                 </span>
-                <strong>{pct}%</strong>
+                <strong>{API_MODE === 'api' && phase.kind === 'running' ? `Aşama ${currentIdx + 1}/${STAGES.length}` : `${pct}%`}</strong>
               </div>
-              <div className="progress-bar">
-                <div className="progress-fill" style={{ width: pct + '%' }} />
-              </div>
+              {(API_MODE === 'mock' || phase.kind === 'ready') && (
+                <div className="progress-bar">
+                  <div className="progress-fill" style={{ width: pct + '%' }} />
+                </div>
+              )}
               <div className="stage-list">
                 {STAGES.map((s, i) => {
                   const st = stageState(s, i);
