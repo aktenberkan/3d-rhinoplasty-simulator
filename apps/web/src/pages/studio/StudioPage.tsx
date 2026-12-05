@@ -20,7 +20,7 @@ export function StudioPage({ edit }: { edit: EditedModel }) {
   const [exportOpen, setExportOpen] = useState(false);
   const toastTimer = useRef<ReturnType<typeof setTimeout>>();
 
-  const { model, source, isDemo, bridge, afterPositions, deformError, deformReport } = edit;
+  const { model, source, isDemo, localLabel, bridge, afterPositions, deformError, deformReport } = edit;
 
   const goCamera = (key: CameraKey, announce: boolean) => {
     setCamera((c) => ({ value: key, nonce: c.nonce + 1 }));
@@ -104,9 +104,9 @@ export function StudioPage({ edit }: { edit: EditedModel }) {
                 <WandSparkles aria-hidden />
                 <span>{toast ?? 'Referans açıya geçildi'}</span>
               </div>
-              {isDemo && (
-                <span className="demo-pill" title="Kodla üretilmiş asimetrik test modeli: gerçek rekonstrüksiyon değil">
-                  <FlaskConical aria-hidden /> Demo model • sentetik
+              {localLabel && (
+                <span className="demo-pill" title="Kullanıcının fotoğraflarından üretilmedi: gerçek rekonstrüksiyon değil">
+                  <FlaskConical aria-hidden /> {localLabel}
                 </span>
               )}
             </div>
@@ -185,7 +185,7 @@ export function StudioPage({ edit }: { edit: EditedModel }) {
               {bridge.source === 'api' && bridge.mmToWorld === null
                 ? 'Ölçek kalibre edilmedi: yalnızca rotasyon (°)'
                 : isDemo
-                  ? 'Birimler: mm (demo ölçeği)'
+                  ? `Birimler: mm (${source?.kind === 'template' ? 'şablon' : 'demo'} ölçeği)`
                   : 'Birimler: mm (tahmini)'}
             </span>
           </div>

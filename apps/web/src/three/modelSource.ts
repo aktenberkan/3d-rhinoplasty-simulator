@@ -4,18 +4,36 @@
 import { useEffect, useState } from 'react';
 import { Matrix4, type BufferGeometry, type Material, type Mesh } from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { API_MODE, fileUrl } from '../api/client';
 import type { ReconstructionResult } from '../types/contracts';
 import { createDemoGlb } from './demoGlb';
+import { fetchTemplate, validateTemplateMeta, type HeadTemplateMeta } from './headTemplate';
+
+/**
+ * demo     = synthetic head generated in code (mock mode, no template installed)
+ * template = generic head template from public/models (mock mode); not a person
+ * api      = reconstruction result from the backend
+ */
+export type SourceKind = 'demo' | 'template' | 'api';
+
+/** Badge text for models that are not a reconstruction of the user; null for API results. */
+export const LOCAL_MODEL_LABEL: Record<SourceKind, string | null> = {
+  demo: 'Demo model • sentetik',
+  template: 'Şablon model • kişiye özgü değil',
+  api: null,
+};
 
 export interface ModelSource {
-  kind: 'demo' | 'api';
+  kind: SourceKind;
   /** Unmodified GLB as received/generated. Never written to. */
   bytes: ArrayBuffer;
   sha256: string;
   fileName: string;
   geometry: BufferGeometry;
   material: Material | Material[];
+  /** Template sidecar (kind 'template' only): quad edges, symmetry, landmarks, masks, scale. */
+  template?: HeadTemplateMeta;
 }
 
 export type ModelState =
@@ -30,7 +48,7 @@ export async function sha256Hex(bytes: ArrayBuffer): Promise<string> {
 
 /** Contract (docs/ai-backend-handoff.md): one indexed editable primitive, identity node transform. */
 async function parseGlb(bytes: ArrayBuffer, kind: ModelSource['kind'], fileName: string): Promise<ModelSource> {
-  const [sha256, gltf] = await Promise.all([sha256Hex(bytes), new GLTFLoader().parseAsync(bytes.slice(0), '')]);
+  const [sha256, gltf] = await Promise.all([sha256Hex(bytes), new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).parseAsync(bytes.slice(0), '')]);
   const meshes: Mesh[] = [];
   gltf.scene.updateMatrixWorld(true);
   gltf.scene.traverse((o) => {
@@ -48,7 +66,14 @@ async function parseGlb(bytes: ArrayBuffer, kind: ModelSource['kind'], fileName:
 }
 
 async function loadSource(result: ReconstructionResult): Promise<ModelSource> {
-  if (API_MODE === 'mock') return parseGlb(await createDemoGlb(), 'demo', 'demo_model_original.glb');
+  if (API_MODE === 'mock') {
+    // Mock mode only: the installed template if present, otherwise the synthetic demo head.
+    const t = await fetchTemplate();
+    if (!t) return parseGlb(await createDemoGlb(), 'demo', 'demo_model_original.glb');
+    const source = await parseGlb(t.bytes, 'template', 'head_template.glb');
+    source.template = validateTemplateMeta(t.meta, source.geometry.attributes.position.array as ArrayLike<number>);
+    return source;
+  }
   // API mode never falls back to the demo: a missing or broken result is shown as an error.
   const path = result.artifacts?.baseline_glb ?? result.model?.mesh.url;
   if (!path) throw new Error('Sonuçta baseline_glb yok.');

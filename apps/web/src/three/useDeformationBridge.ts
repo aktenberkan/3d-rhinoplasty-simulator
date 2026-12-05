@@ -6,6 +6,8 @@ import { createDemoRegions, DEMO_MM_TO_WORLD } from './demoHead';
 import { bindRegionMasks, MASK_NAMES } from './deform';
 import { meshIdentity } from './fingerprint';
 import type { BaselineMesh } from './HeadViewer';
+import { templateRegionInput } from './headTemplate';
+import type { ModelSource } from './modelSource';
 import { readNpz } from './npz';
 
 const LOADING = pendingBridge('Model yükleniyor…');
@@ -61,8 +63,10 @@ async function loadApiBridge(result: ReconstructionResult, baseline: BaselineMes
 export function useDeformationBridge(
   result: ReconstructionResult | null,
   baseline: BaselineMesh | null,
-  isDemo: boolean,
+  source: ModelSource | null,
 ): DeformationBridge {
+  const kind = source?.kind ?? null;
+  const template = source?.template ?? null;
   const [bridge, setBridge] = useState<DeformationBridge>(LOADING);
 
   useEffect(() => {
@@ -70,7 +74,18 @@ export function useDeformationBridge(
       setBridge(LOADING);
       return;
     }
-    if (isDemo) {
+    if (kind === 'template' && template) {
+      try {
+        if (!baseline.index) throw new Error('template is not indexed');
+        const masks = bindRegionMasks(baseline.positions, templateRegionInput(template, baseline.positions));
+        // The sidecar's scale is valid for this template only, never for a reconstruction.
+        setBridge(createLocalBridge(masks, baseline.index, template.mm_to_world, 'template'));
+      } catch (e) {
+        setBridge(pendingBridge('Şablon maskeleri bağlanamadı: ' + (e as Error).message));
+      }
+      return;
+    }
+    if (kind === 'demo') {
       try {
         if (!baseline.index) throw new Error('demo model is not indexed');
         setBridge(
@@ -90,7 +105,7 @@ export function useDeformationBridge(
     return () => {
       alive = false;
     };
-  }, [result, baseline, isDemo]);
+  }, [result, baseline, kind, template]);
 
   return bridge;
 }

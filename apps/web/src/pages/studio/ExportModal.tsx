@@ -12,8 +12,23 @@ import { sha256Hex, type ModelSource } from '../../three/modelSource';
 import { name as APP_NAME, version as APP_VERSION } from '../../../package.json';
 
 /** Strictly shared/contracts/changes.schema.json: six core tools, model scale and axes. */
-function buildModifications(model: ModelArtifact | undefined, params: Record<string, number>, createdAt: string) {
-  const scale = model?.scale ?? { unit: 'mm_estimated' as const, mm_to_world: null, source: 'pending_calibration' as const };
+function buildModifications(
+  model: ModelArtifact | undefined,
+  params: Record<string, number>,
+  createdAt: string,
+  templateMmToWorld: number | null = null,
+) {
+  // Template mode only: the scale comes from the template sidecar and is valid for that mesh alone.
+  const templateScale =
+    templateMmToWorld !== null
+      ? {
+          unit: 'mm_estimated' as const,
+          mm_to_world: templateMmToWorld,
+          source: 'other' as const,
+          notes: 'Generic head template (not a reconstruction); scale from head_template.meta.json, valid for this template only.',
+        }
+      : null;
+  const scale = templateScale ?? model?.scale ?? { unit: 'mm_estimated' as const, mm_to_world: null, source: 'pending_calibration' as const };
   return {
     schema_version: '1.0',
     subject_id: model?.subject_id ?? 'K1-mock',
@@ -98,8 +113,10 @@ export function ExportModal({
   const { result, params } = useSimulation();
   const [orig, setOrig] = useState<GlbState>({ busy: false });
   const [mod, setMod] = useState<GlbState>({ busy: false });
-  const demo = source?.kind === 'demo';
-  const prefix = demo ? 'demo_model_' : '';
+  const demo = source?.kind === 'demo' || source?.kind === 'template';
+  const localName = source?.kind === 'template' ? 'Şablon model' : 'Demo model';
+  const prefix = source?.kind === 'template' ? 'head_template_' : demo ? 'demo_model_' : '';
+  const templateMm = source?.template?.mm_to_world ?? null;
 
   // The bytes are the ones the viewer loaded; re-hash before download to prove they are unchanged.
   const downloadOriginal = async () => {
@@ -137,7 +154,7 @@ export function ExportModal({
   if (!open) return null;
   const model = result?.model;
   const artifacts = result?.artifacts ?? {};
-  const modifications = buildModifications(model, params, new Date().toISOString());
+  const modifications = buildModifications(model, params, new Date().toISOString(), templateMm);
   const code = modifications.subject_id;
   const noRealModel = API_MODE === 'mock' ? 'Demo modelde doku GLB içine gömülü; ayrı PNG yok.' : 'Sonuçta bu dosya yok.';
   const modBlock = !source
@@ -172,9 +189,9 @@ export function ExportModal({
         <div className="export-options">
           <div className="export-group-label">3D Modeller</div>
           <Row
-            title={demo ? 'Orijinal Model (Demo model)' : 'Orijinal 3D Kafa Modeli'}
+            title={demo ? `Orijinal Model (${localName})` : 'Orijinal 3D Kafa Modeli'}
             chip={source?.fileName ?? 'original.glb'}
-            desc={<Status state={orig} idle={demo ? 'Sentetik test modeli, gerçek kişi değil. Doku gömülü.' : 'Düzenlenmemiş, doku gömülü GLB; baytlar değiştirilmeden indirilir'} />}
+            desc={<Status state={orig} idle={demo ? `${localName}: kişiye özgü değil, gerçek rekonstrüksiyon değil. Doku gömülü.` : 'Düzenlenmemiş, doku gömülü GLB; baytlar değiştirilmeden indirilir'} />}
           >
             <button className="dl-btn" onClick={downloadOriginal} disabled={!source || orig.busy}>
               <Download aria-hidden /> GLB
@@ -182,7 +199,7 @@ export function ExportModal({
             <FileLink label="OBJ" why="OBJ dönüşümü sonraki adımda eklenecek." />
           </Row>
           <Row
-            title={demo ? 'Düzenlenmiş Model (Demo model)' : 'Düzenlenmiş 3D Kafa Modeli'}
+            title={demo ? `Düzenlenmiş Model (${localName})` : 'Düzenlenmiş 3D Kafa Modeli'}
             chip={prefix + 'modified.glb'}
             desc={
               modBlock ? (
@@ -219,7 +236,7 @@ export function ExportModal({
               </>
             }
           >
-            <button className="dl-btn" onClick={() => downloadJson(buildModifications(model, params, new Date().toISOString()), 'modifications.json')}>
+            <button className="dl-btn" onClick={() => downloadJson(buildModifications(model, params, new Date().toISOString(), templateMm), 'modifications.json')}>
               <Code aria-hidden /> JSON İndir
             </button>
           </Row>

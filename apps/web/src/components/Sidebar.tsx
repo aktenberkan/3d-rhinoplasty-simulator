@@ -13,9 +13,9 @@ function ModelMetaCard() {
   const model = result?.model;
   const rows: Array<[string, string]> = [
     ['Denek Kodu', model?.subject_id ?? 'K1 (mock)'],
-    ['Topoloji', model ? `${model.mesh.vertex_count.toLocaleString('tr-TR')} vertex` : 'Demo model (sentetik)'],
-    ['Doku Kaynağı', model?.texture.source === 'projected_user_photos' ? 'Foto UV' : model ? 'Yok' : 'Demo doku (sentetik)'],
-    ['Ölçek', !model ? 'mm (demo ölçeği)' : model.scale.mm_to_world ? 'mm (tahmini)' : 'Kalibre edilmedi • yalnızca rotasyon'],
+    ['Topoloji', model ? `${model.mesh.vertex_count.toLocaleString('tr-TR')} vertex` : 'Yerel model (mock)'],
+    ['Doku Kaynağı', model?.texture.source === 'projected_user_photos' ? 'Foto UV' : model ? 'Yok' : 'Yerel doku (mock)'],
+    ['Ölçek', !model ? 'mm (yerel model ölçeği)' : model.scale.mm_to_world ? 'mm (tahmini)' : 'Kalibre edilmedi • yalnızca rotasyon'],
   ];
   return (
     <div className="meta-card">
