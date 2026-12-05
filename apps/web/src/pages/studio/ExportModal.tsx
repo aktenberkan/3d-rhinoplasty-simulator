@@ -182,7 +182,7 @@ export function ExportModal({
         <div className="export-required">
           <CircleCheck aria-hidden />
           <span>
-            Zorunlu teslim: <strong>GLB veya OBJ + doku</strong>. Tüm dosyalar aynı mesh topolojisini ve RH_Y_UP_Z_FORWARD eksenini kullanır.
+            Önerilen format: <strong>GLB veya OBJ + doku</strong>. Tüm dosyalar aynı mesh topolojisini ve RH_Y_UP_Z_FORWARD eksenini kullanır.
           </span>
         </div>
 

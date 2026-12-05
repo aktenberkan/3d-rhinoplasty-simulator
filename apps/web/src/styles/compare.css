@@ -22,17 +22,6 @@
   font-weight: 800;
   letter-spacing: -0.4px;
 }
-.subject-pill {
-  font-family: 'JetBrains Mono', monospace;
-  font-size: 11px;
-  font-weight: 700;
-  padding: 3px 8px;
-  border-radius: 6px;
-  background: var(--primary);
-  color: #fff;
-  margin-left: 8px;
-  vertical-align: 3px;
-}
 .compare-demo { margin-left: 8px; vertical-align: 3px; font-family: 'DM Sans', sans-serif; letter-spacing: 0; }
 
 .mode-switch {

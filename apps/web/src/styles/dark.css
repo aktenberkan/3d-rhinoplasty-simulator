@@ -75,7 +75,6 @@
 :root[data-theme='dark'] .select-files-btn,
 :root[data-theme='dark'] .auto-cam-toast,
 :root[data-theme='dark'] .subject-chip.active,
-:root[data-theme='dark'] .subject-pill,
 :root[data-theme='dark'] .angle-btn.active,
 :root[data-theme='dark'] .tab-count { color: var(--on-primary); box-shadow: none; }
 :root[data-theme='dark'] .primary-cta:hover:not(:disabled),
@@ -85,15 +84,6 @@
 :root[data-theme='dark'] .primary-cta:disabled,
 :root[data-theme='dark'] .compare-cta:disabled { background: var(--surface-3); color: var(--muted); }
 :root[data-theme='dark'] .placeholder-card { border-color: var(--border-strong); }
-
-/* Speed gauge */
-:root[data-theme='dark'] .sg-seg { background: var(--surface-2); }
-:root[data-theme='dark'] .sg-seg.passed { background: transparent; color: #4F6270; }
-:root[data-theme='dark'] .sg-bonus { background: var(--surface-2); }
-:root[data-theme='dark'] .speed-gauge .sg-seg.current { color: var(--on-primary); }
-:root[data-theme='dark'] .speed-gauge[data-tier="20"] .sg-bonus { background: var(--success-bg); color: var(--success); border-color: var(--success-border); }
-:root[data-theme='dark'] .speed-gauge[data-tier="5"] .sg-bonus { background: var(--warning-bg); color: var(--warning-text); border-color: var(--warning-border); }
-:root[data-theme='dark'] .speed-gauge[data-tier="0"] .sg-bonus { background: var(--danger-bg); color: var(--danger); border-color: var(--danger-border); }
 
 /* ---------- Studio (studio.css) ---------- */
 :root[data-theme='dark'] .viewport-stage {

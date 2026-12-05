@@ -44,8 +44,7 @@ export function StudioPage({ edit }: { edit: EditedModel }) {
       <Topbar
         title="2. 3D Model Stüdyosu ve Burun Düzenleme"
         actions={
-          // Compare is reached from the panel's main button and the sidebar; K2/K3 come back
-          // when multi-subject upload exists (the timer already shows K1).
+          // Compare is reached from the panel's main button and the sidebar.
           <button className="ghost-btn" onClick={() => setExportOpen(true)} title="GLB · OBJ + doku · JSON">
             <FileOutput style={{ color: 'var(--primary)' }} aria-hidden /> Dışa Aktar
           </button>

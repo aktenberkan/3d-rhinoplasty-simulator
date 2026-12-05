@@ -1,7 +1,7 @@
 // Step 3 — before/after comparison, ported from pro-sicht-design/03-karsilastirma.html.
 // Both modes render the original and the simulated mesh in ONE canvas with ONE camera, so the six
 // angle buttons, orbit and zoom always stay in sync (TASK_PACKAGE_B: side-by-side + curtain).
-import { ArrowLeftRight, Columns2, FileOutput, FlaskConical, Grid2x2, Link2, Printer, SlidersHorizontal, UserCheck } from 'lucide-react';
+import { ArrowLeftRight, Columns2, FileOutput, FlaskConical, Link2, Printer, SlidersHorizontal } from 'lucide-react';
 import { useCallback, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 import { Topbar } from '../../components/Topbar';
 import { ViewerErrorBoundary, ViewerOverlay } from '../../components/ViewerStatus';
@@ -118,7 +118,7 @@ export function ComparePage({ edit }: { edit: EditedModel }) {
         <div>
           <div className="eyebrow">ADIM 3 / 3 • DOKULU MODEL KARŞILAŞTIRMA</div>
           <h1>
-            Öncesi / Sonrası Simülasyon Sonucu <span className="subject-pill">K1</span>
+            Öncesi / Sonrası Simülasyon Sonucu
             {localLabel && (
               <span className="demo-pill compare-demo" title="Kullanıcının fotoğraflarından üretilmedi: gerçek rekonstrüksiyon değil">
                 <FlaskConical aria-hidden /> {localLabel}
@@ -132,12 +132,6 @@ export function ComparePage({ edit }: { edit: EditedModel }) {
           </button>
           <button role="tab" aria-selected={mode === 'curtain'} className={'mode-btn' + (mode === 'curtain' ? ' active' : '')} onClick={() => setMode('curtain')}>
             <ArrowLeftRight aria-hidden /> Perde (Slider)
-          </button>
-          <button className="mode-btn" disabled title="Tasarımda var; zorunlu kapsam tamamlanınca eklenecek">
-            <Grid2x2 aria-hidden /> 6 Görünümlü Pafta
-          </button>
-          <button className="mode-btn" disabled title="Tasarımda var; zorunlu kapsam tamamlanınca eklenecek">
-            <UserCheck aria-hidden /> Fotoğrafla Doğrula
           </button>
         </div>
       </section>

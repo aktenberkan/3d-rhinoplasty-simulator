@@ -867,9 +867,6 @@ input[type="range"] {
 /* Top bar and viewer header: one line at common laptop widths. */
 .viewer-title-group { min-width: 0; }
 .viewer-title-group h2, .viewer-title-group p { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-@media (max-width: 1360px) {
-  .speed-gauge .sg-track { display: none; }
-}
 
 .panel-disclaimer { display: none; font-size: 11px; line-height: 1.4; color: var(--muted); text-align: center; }
 @media (max-width: 1080px) { .panel-disclaimer { display: block; } }

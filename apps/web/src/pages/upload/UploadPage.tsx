@@ -426,7 +426,7 @@ export function UploadPage() {
               rekonstrüksiyonda kullanılıp kullanılmadığı sunucu sonucuna bağlıdır.
             </span>
             <span>
-              <strong>5–10 sn Dönüş Videosu (MP4, +5 Bonus Puan)</strong>
+              <strong>5–10 sn Dönüş Videosu (MP4, isteğe bağlı)</strong>
             </span>
           </div>
         </div>
@@ -487,8 +487,8 @@ export function UploadPage() {
             <AttachmentRow
               item={slots.video}
               title={SLOT_LABEL.video}
-              emptyText="Eklenirse +5 bonus puan"
-              badge="+5 Bonus"
+              emptyText="İsteğe bağlı • MP4, 5–10 sn"
+              badge="İsteğe bağlı"
               okBadge="Eklendi ✓"
               icon={Video}
               onRemove={() => remove(['video'])}

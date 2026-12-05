@@ -389,58 +389,6 @@ h1 {
 }
 .placeholder-card svg { font-size: 28px; color: var(--primary); margin: 0 auto 12px; display: block; }
 
-/* SPEED BONUS GAUGE (deck: <1 dk +20 · <3 dk +10 · <5 dk +5) */
-.speed-gauge {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  padding: 5px 6px 5px 12px;
-  border-radius: 10px;
-  font-family: 'JetBrains Mono', monospace;
-  font-size: 12px;
-  font-weight: 700;
-  color: var(--text);
-  box-shadow: var(--shadow-sm);
-  transition: all 0.25s ease;
-}
-.speed-gauge > svg { color: var(--primary); }
-.speed-gauge.running { border-color: var(--primary); background: var(--primary-light); color: var(--primary-dark); }
-.sg-label { font-family: 'DM Sans', sans-serif; font-size: 10px; font-weight: 700; color: var(--muted); letter-spacing: 0.4px; }
-.sg-track { display: flex; gap: 3px; }
-.sg-seg, .sg-label, .sg-bonus { white-space: nowrap; }
-.speed-gauge { flex-shrink: 0; }
-.sg-seg {
-  min-width: 30px;
-  text-align: center;
-  font-size: 9.5px;
-  padding: 3px 5px;
-  border-radius: 5px;
-  background: #EEF3F6;
-  color: var(--muted);
-  transition: all 0.25s ease;
-}
-.sg-seg.passed { background: #F4F6F8; color: #C0CAD1; text-decoration: line-through; }
-.sg-bonus {
-  font-size: 10.5px;
-  padding: 4px 8px;
-  border-radius: 7px;
-  white-space: nowrap;
-  background: #F1F5F8;
-  color: var(--text-secondary);
-  border: 1px solid var(--border);
-}
-.speed-gauge[data-tier="20"] .sg-seg.current { background: var(--success); color: #fff; }
-.speed-gauge[data-tier="20"] .sg-bonus { background: var(--success-bg); color: var(--success); border-color: #BBF7D0; }
-.speed-gauge[data-tier="10"] .sg-seg.current { background: var(--primary); color: #fff; }
-.speed-gauge[data-tier="10"] .sg-bonus { background: var(--primary-light); color: var(--primary-dark); border-color: var(--primary-border); }
-.speed-gauge[data-tier="5"] .sg-seg.current { background: var(--warning); color: #fff; }
-.speed-gauge[data-tier="5"] .sg-bonus { background: var(--warning-bg); color: #92400E; border-color: #FDE68A; }
-.speed-gauge[data-tier="0"] .sg-bonus { background: var(--danger-bg); color: var(--danger); border-color: #FECACA; }
-
-
-
 /* Model meta card (studio / compare sidebar) */
 .meta-card {
   background: #F7FAFB;

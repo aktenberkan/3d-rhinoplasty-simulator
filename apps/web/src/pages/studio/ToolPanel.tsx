@@ -266,7 +266,7 @@ export function ToolPanel({
           {modifiedIn(CORE_KEYS) > 0 && <span className="tab-count">{modifiedIn(CORE_KEYS)}</span>}
         </button>
         <button className={'tab-btn' + (tab === 'bonus' ? ' active' : '')} aria-pressed={tab === 'bonus'} onClick={() => setTab('bonus')}>
-          6 Ek Araç (Bonus)
+          6 Ek Araç
           {modifiedIn(BONUS_KEYS) > 0 && <span className="tab-count">{modifiedIn(BONUS_KEYS)}</span>}
         </button>
       </div>
