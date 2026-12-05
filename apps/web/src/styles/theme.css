@@ -462,3 +462,11 @@ input[type="range"]:focus-visible { outline-offset: 4px; border-radius: 4px; }
 
 /* Theme switch (topbar): square icon button. */
 .theme-toggle { width: 36px; height: 34px; padding: 0; justify-content: center; font-size: 15px; }
+
+/* Upload heading: the three mock buttons stay on one row next to the title; the title wraps instead.
+   Below 1080px the heading stacks, so the buttons may wrap there. */
+@media (min-width: 1081px) {
+  .page-heading > div:first-child { min-width: 0; }
+  .heading-actions { flex-wrap: nowrap; flex-shrink: 0; }
+  .heading-actions .ghost-btn { white-space: nowrap; }
+}
