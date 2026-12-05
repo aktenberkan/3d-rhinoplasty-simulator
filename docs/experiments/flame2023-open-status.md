@@ -244,3 +244,81 @@ The server was stopped after the test. Native environment report:
 Next required decisions remain Berkan's point/ROI/frame/visibility review, a justified
 scale, corrected profile/camera evaluation, real six-tool/API acceptance and C's RTX
 cold/warm/end-to-end measurements. The overall goal remains incomplete.
+
+## Manual observation integration and geometry safety follow-up
+
+Commits `44f6888` and `a9af844` add the manual observation consumer, centered camera
+initialization and identity geometry constraints. They do not approve any real
+anatomical correspondence or enable the production mapping.
+
+The manual panel now exports protocol `london-nose-face-2d-v2`: 16 nasal candidates
+plus seven face anchors, original-image dimensions/hash, explicit visibility and
+reviewer/version state. Untouched views are omitted. Editing a point invalidates a
+previous UI checkbox; a document-level approval never overrides explicitly unverified
+rows. The benchmark can consume these private files using `--manual-annotations`.
+Both visible eye corners are required for per-view IOD. `--normalizer front_iod`
+explicitly uses the front image's apparent IOD in normalized image coordinates for
+all views, allowing a manually marked profile with one hidden eye. This is a 2D
+normalizer, not physical calibration. Different denominator policies are not directly
+comparable. Unmapped dense contour points remain annotation-only, not fitting targets.
+
+Five-view shared-identity integration passed on a **synthetic** manual-observation
+fixture. It is not a real five-view acceptance result. No real manual annotations
+were approved or fabricated. Current v2 panel:
+`/tmp/flame2023-private/nose-review/manual_2d_subject_037b30ed455e.v2.html`.
+Reproducible local Chrome test: `apps/web/scripts/flame-qa/check-panels.mjs`. Its export
+is explicitly `UI_TEST_NOT_ANATOMY`, never a fit input or reviewer approval.
+
+A genuine camera bug was corrected: flattened XY standard deviation coupled image
+translation to the weak-perspective scale. The new positive isotropic least-squares
+initializer centers each axis independently and is tested for translation invariance
+and exclusion of hidden outliers. Training and fixed holdout initialization use the
+same versioned helper. The new initializer changes inferred self-visibility; old
+numbers are historical and are not a controlled geometry-only improvement claim.
+A face or nose score with fewer than three visible points is now null, with the actual
+point count recorded. Optional profiles without at least three face anchors are
+rejected from training/full-view export rather than silently used.
+
+Real fitted meshes revealed 1–9 template-relative inverted triangles in the earlier
+unconstrained results. Production export already refused these. The optimizer now
+adds an identity-basis projected-area barrier and backtracks unsafe coefficient
+updates to a valid nonzero identity step. The positive projected reference-area ratio
+must remain at least 0.05. No vertices are remeshed/reordered, no learned residual is
+enabled, and there is no silent fallback to the mean template. The constraint guards
+neutral exported geometry; it is not a global self-intersection certificate.
+
+On the same three real development identities, all nine guarded A/B/C geometries had
+**zero collapsed faces, zero inverted faces and zero invalid vertex normals**. Identity
+norms stayed 7.424–9.862, and minimum projected-area ratios were 0.095–0.355. Two runs
+used an actual backtracked step; the barrier prevented other unsafe proposals.
+The CPU run took 28.61 s including QA (no texture), peak process RAM 519.9 MiB.
+Private evidence: `/tmp/flame2023-private/benchmark-geometry-guarded-profile-unverified/report.json`.
+The right-profile holdout remains unverified; two subjects have insufficient visible
+face anchors for a face NME. There is no accepted whole-face/clinical accuracy result.
+
+The optional `D_profiles` candidate actually includes accepted profile observations
+in the shared identity geometry. In one separate real-subject diagnostic, D fitted
+front + right45 + right_profile, with left45 held out. A separate full-view output
+then fit all **four** accepted views and embedded own-photo texture (65.17% occupied
+texels). This is not falsely labelled a five-view fit. Reloaded GLB: 29928 UV-seam
+vertices / 9976 faces, zero collapsed/inverted faces and invalid normals. The 9976
+index-connected components are the explicit per-triangle UV charts, not a claim that
+the original FLAME topology has that component count. Original topology remains
+5023 vertices and three components. The 21.08 s run includes A/B/C/D, full-view texture
+and QA, not upload-to-editable latency.
+Private evidence: `/tmp/flame2023-private/benchmark-guarded-D-photo-unverified/`,
+including `glb_integrity.json` and `subject_e50f9ace999f/textured_six_views.unverified.png`.
+D's heldout nose NME was 0.03061 versus B 0.03036 under **front-IOD / left45 holdout**;
+this does not establish a nasal gain or justify enabling the production nasal stage.
+
+MPS smoke on the real Open asset passed the new neutral decoder, orientation gradient,
+backtracking and camera helper; finite gradients, minimum ratio 0.6074, 1.21 s. This
+is explicitly official-template device smoke, not person reconstruction timing.
+Evidence: `/tmp/flame2023-private/mps-geometry-guard-smoke.json`.
+
+Latest local full suite: **210 passed, 2 skipped**, one expected synthetic width warning;
+explicit AI/script lint passes. Browser v2 panel regression passes with 23 points,
+photo binding, untouched-view omission, coordinate scaling, edit-invalidated approval
+and zero JS errors. No new private model/photo/annotation/mesh files were committed.
+Berkan review, real five-view/likeness and six-tool/scale acceptance, texture seam QA,
+real API-ready flow and RTX 5070 end-to-end timing are still open.

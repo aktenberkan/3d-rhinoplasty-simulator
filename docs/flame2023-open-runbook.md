@@ -60,12 +60,12 @@ python -m scripts.london_annotation_panel /private/data/london/manifest.json \
 
 The picker supports surface point correction, IDs/coordinates, six views and versioned
 JSON export. Approval is an explicit reviewer action. The manual 2D panel supports
-16 points and invisible=false-by-default observations on all five photos, including
+23 points (16 nasal + 7 face anchors) and visible=false-by-default observations on all five photos, including
 profiles the detector misses. Do not mark hidden points visible or treat a view-dependent
 contour point as a fixed surface landmark. Keep detector IDs and FLAME vertices separate.
 
-Generic shared-identity fitting is the production default. The current unverified
-C diagnostic did not beat B; enable `FLAME_ENABLE_NOSE_AWARE=1` only after reviewed
+Generic shared-identity fitting is the production default. No reviewed
+C holdout gain has been established; enable `FLAME_ENABLE_NOSE_AWARE=1` only after reviewed
 holdout gain is documented (`nose_refinement_reviewed=true` in the approved mapping).
 `FLAME_FIT_CONFIG` is a JSON object of `FitConfig` fields; its snapshot is exported.
 
@@ -134,6 +134,43 @@ include the shared identity and all per-view expression/pose/camera tensors.
 Every new report includes commit/branch/dirty status, a source-content hash, runtime
 versions, exact model hash, actual heldout role and separate model-load timing.
 Missing measurements remain null; CUDA peak memory is recorded only on CUDA.
+
+### Manual 2D views and optional profile geometry
+
+The v2 panel emits `<subject-id>.nose-2d.v2.json`, protocol `london-nose-face-2d-v2`.
+Place real reviewer exports in a private directory. Files bind each view to its exact
+JPEG SHA256/dimensions. Hidden points stay excluded. Unmapped contour samples do not
+become model correspondences. Changing an observation resets UI review. Do not use
+the browser regression's `UI_TEST_NOT_ANATOMY` download as a real annotation.
+
+```bash
+node apps/web/scripts/flame-qa/check-panels.mjs /private/review/manual-2d.html
+python -m scripts.benchmark_flame_london /private/data/london/manifest.json \
+  --observations /private/data/london/qa --mapping /private/review/mapping.json \
+  --manual-annotations /private/review/2d --normalizer front_iod --fit-profiles \
+  --held-out left_45 --subject <development-id> --steps 160 --device cpu --texture \
+  --output /private/qa/profile-manual-run
+```
+
+Use `--allow-unverified` only for explicitly labelled private diagnostics. It applies
+to both surface and manual observations and never promotes rows to approved. The
+production API does not expose this flag. `per_view_iod` remains the benchmark default;
+if a manual profile has a hidden eye, its IOD is unavailable rather than fabricated.
+`front_iod` is a different explicit 2D normalization policy, not a calibration claim.
+Reports record its denominator values and units. Do not pool incompatible policies.
+
+`D_profiles` adds only accepted non-holdout profiles to identity fitting. Separate
+full-view output uses all accepted views after scoring. Missing/insufficient profiles
+are recorded; four accepted views must not be called five. At least three visible
+face anchors are required for a training view; face/nose metrics below three visible
+points are null. Reviewer data are still needed for real five-view acceptance.
+
+The camera initializer is centered positive isotropic LS; global image translation
+cannot alter estimated scale. The exported neutral identity is guarded by a projected
+reference-triangle area ratio >=0.05, a barrier and bounded coefficient backtracking.
+`geometry_min_ratio`, `geometry_barrier_weight` and `geometry_backtracking_steps` are
+recorded in `FitConfig`. This preserves topology and valid orientation without a
+mean-template fallback; global self-intersection and likeness remain separate gates.
 
 ## C / RTX 5070, Windows + WSL2
 
