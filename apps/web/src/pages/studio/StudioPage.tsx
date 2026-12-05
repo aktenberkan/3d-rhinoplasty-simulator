@@ -113,8 +113,15 @@ export function StudioPage({ edit }: { edit: EditedModel }) {
                       ['wire', 'Tel Kafes', Grid3x3],
                     ] as const
                   ).map(([key, label, Icon]) => (
-                    <button key={key} className={'view-mode-btn' + (shading === key ? ' active' : '')} aria-pressed={shading === key} onClick={() => setShading(key)}>
-                      <Icon aria-hidden /> {label}
+                    <button
+                      key={key}
+                      className={'view-mode-btn' + (shading === key ? ' active' : '')}
+                      aria-pressed={shading === key}
+                      aria-label={label}
+                      title={label}
+                      onClick={() => setShading(key)}
+                    >
+                      <Icon aria-hidden /> <span className="vm-label">{label}</span>
                     </button>
                   ))}
                 </div>

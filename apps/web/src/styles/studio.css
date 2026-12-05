@@ -804,7 +804,7 @@ input[type="range"] {
   body { height: auto; overflow: auto; }
   .app { height: auto; min-height: 100vh; }
   .main { height: auto; }
-  .studio-workspace { grid-template-columns: 1fr; grid-template-rows: auto auto; height: auto; min-height: 0; }
+  .studio-workspace { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto; height: auto; min-height: 0; }
   .viewer-card { position: sticky; top: 0; z-index: 6; padding: 10px; box-shadow: var(--shadow-md); }
   .viewer-header { margin-bottom: 8px; }
   .viewer-title-group p { display: none; }
@@ -979,4 +979,17 @@ button.slider-val-badge:disabled { cursor: not-allowed; }
 }
 @media (max-height: 660px) and (min-width: 821px) {
   .slider-limits { display: none; }
+}
+
+/* Viewer HUD: one 34 px row. The camera pill keeps its own width (it no longer stretches to the
+   template badge below it), and on a narrow viewer the shading buttons show icons only. */
+.viewport-stage { container-type: inline-size; }
+.hud-top-left { align-items: flex-start; }
+.hud-pill { height: 34px; padding: 0 12px; border-radius: 9px; white-space: nowrap; }
+.view-mode-seg.hud-seg { height: 34px; padding: 3px; border: 1px solid var(--border); border-radius: 9px; margin-right: 2px; }
+.hud-seg .view-mode-btn { height: 26px; padding: 0 10px; }
+.hud-top-right { gap: 6px; }
+@container (max-width: 540px) {
+  .hud-seg .vm-label { display: none; }
+  .hud-seg .view-mode-btn { padding: 0 8px; }
 }
