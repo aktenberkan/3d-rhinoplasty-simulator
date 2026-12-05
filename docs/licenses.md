@@ -4,8 +4,12 @@ Complete this file before the demo and before distributing or publishing any art
 
 | Component | Exact version / commit | Source URL | Code licence | Checkpoint / weights licence | Training-data terms | Status / notes |
 |---|---|---|---|---|---|---|
-| FaceVerse V4 (candidate) | TBD | https://github.com/LizhenWangT/FaceVerse_v4 | Verify exact repository licence | Verify separately | Verify provenance and source dataset terms | Not cleared until all columns are checked |
-| MediaPipe | TBD | https://github.com/google-ai-edge/mediapipe | Verify version licence | N/A / verify task asset separately | N/A | TBD |
+| FaceVerse V4 (code) | commit `19c67cc4d7234b1ea7d55a185a2cb55fd49bb877` | https://github.com/LizhenWangT/FaceVerse_v4 | MIT (repo `LICENSE`, © 2024 Lizhen Wang); bundled parts: Sim3DR from 3DDFA_V2 (MIT), network code from Deep3DFaceRecon_pytorch (MIT) | see weight rows below | README: ResNet50 trained on FaceVerse rendering data + FFHQ (FFHQ is CC BY-NC-SA 4.0) | Code cleared (MIT). Weights NOT cleared |
+| FaceVerse V4 model `faceverse_v4_2.npy` | downloaded 2026-12-05, SHA-256 `077df2658add90ea22ac9675967e38edf56170822c2a7acfe40bda55a9ed3702` | OneDrive link in upstream README (1drv.ms/u/c/b8eab7b1820a6fa4/EWJOsgG…) | — | **not stated / clarification required** (no licence file next to the download) | FaceVerse hybrid dataset (East Asian RGB-D + 3D scans, CVPR 2022) | Research/demo use only until organiser/author confirmation |
+| FaceVerse V4 network `faceverse_resnet50.pth` | downloaded 2026-12-05, SHA-256 `9d57cbe82061694cccc40c44db6ab9d22dc72f4e9fc0f9c84197564bde4c9d98` | OneDrive link in upstream README (1drv.ms/u/c/b8eab7b1820a6fa4/ETfT_C9O…) | — | **not stated / clarification required** | FaceVerse renders + FFHQ (CC BY-NC-SA 4.0 → non-commercial provenance risk) | Not commercially cleared |
+| MediaPipe | `mediapipe==0.10.20` (PyPI) | https://github.com/google-ai-edge/mediapipe | Apache 2.0 | `face_landmarker.task` (float16/latest) downloaded 2026-12-05 from storage.googleapis.com/mediapipe-models/…, SHA-256 `64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff`; check the Face Landmarker model card for asset terms | see model card | Library cleared; model asset terms to be confirmed from model card |
+| PyTorch / torchvision | `torch==2.7.1+cu128`, `torchvision==0.22.1+cu128` | https://download.pytorch.org/whl/cu128 | BSD-3-Clause | N/A | N/A | Cleared |
+| trimesh | `4.12.2` | https://github.com/mikedh/trimesh | MIT | N/A | N/A | Cleared (GLB export) |
 | Three.js | TBD | https://github.com/mrdoob/three.js | Verify exact version licence | N/A | N/A | TBD |
 | FastAPI | TBD | https://github.com/fastapi/fastapi | Verify exact version licence | N/A | N/A | TBD |
 

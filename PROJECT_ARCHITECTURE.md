@@ -1,0 +1,34 @@
+# Project architecture
+
+Photo → personal textured editable 3D head → nose deformation → GLB/JSON. Specs: `docs/hackathon-plan/`. Ownership: see `README.md` (Person 1 API/geometry, Person 2 web, Person 3 AI).
+
+```text
+ai/                         Person 3 — reconstruction pipeline (runs in ~/workspace/rhino-ai/.venv)
+  faceverse_adapter.py      upstream FaceVerse V4 import, MediaPipe landmarks, single-photo fit (ViewFit)
+  texture_projection.py     UV texel map (cached), per-texel photo projection + z-buffer, colour balance, fill
+  mesh_export.py            single-primitive GLB (head + eyes, one atlas), frame conversion, UV-seam split
+  nose_masks.py             five smooth tool masks, subnasale pivot, width_pairs from FaceVerse symm, centerline snap
+  reconstruct.py            FaceVerseAdapter.reconstruct_subject() -> {'model','artifacts'} (backend contract)
+  HANDOFF.md                Person 3 -> Team Lead handoff: injection, artifacts, timings, open issues
+  quality.py                CPU turntable renders for QA
+  env_check.py              CUDA/sm_120/matmul check
+  inspect_faceverse_model.py  dump of faceverse_v4_2.npy structure
+apps/web/                   Person 2 — React/Three.js (empty scaffold)
+services/api/               Person 1 — FastAPI app, job queue, adapter seam (adapter.py), result validator (results.py)
+geometry/                   Person 1 — RegionMasks binding (nose_regions.py), deformation (deform.py), GLB loader/export (export.py)
+shared/contracts/           model.schema.json, changes.schema.json
+scripts/benchmark_inference.py  run the adapter on 3 photos, backend validate_result, QA render
+tests/test_ai_reconstruct_smoke.py  AI smoke test (skips without weights)
+models/cache/               generated UV texel map cache (gitignored)
+outputs/                    generated meshes (gitignored)
+docs/licenses.md            third-party licence/weights register
+```
+
+External (not in git): `~/workspace/rhino-ai/FaceVerse_v4` (upstream @19c67cc, Linux Sim3DR build, `data/` weights) and `~/workspace/rhino-ai/.venv` (Py 3.9, torch 2.7.1+cu128). Override with `FACEVERSE_V4_DIR`.
+
+## Key flows and conventions
+
+- Photo → MediaPipe 478 lms → square bbox → FaceVerse ResNet50 (621 coeffs) → 19546-vertex mesh; head = first 13916 vertices.
+- GLB = one primitive: head 0..13915 (== FaceVerse order), 29 seam copies, left eye, right eye (`vertex_segments` in metadata).
+- Export frame RH_Y_UP_Z_FORWARD = FaceVerse `(x, -y, -z)`; units uncalibrated (`mm_estimated`).
+- Texture is baked from photos into FaceVerse's UV; non-photo texels flagged in `texture_generated_mask.png`.
