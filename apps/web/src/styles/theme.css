@@ -461,6 +461,8 @@ h1 {
 .meta-row {
   display: flex;
   justify-content: space-between;
+  align-items: baseline;
+  gap: 10px;
   font-size: 11px;
   color: var(--text-secondary);
   padding: 4px 0;
@@ -468,10 +470,15 @@ h1 {
 }
 
 .meta-row:last-child { border-bottom: 0; }
+.meta-row span { flex-shrink: 0; }
 .meta-row strong {
   font-family: 'JetBrains Mono', monospace;
   font-size: 10.5px;
   color: var(--text);
+  min-width: 0;
+  text-align: right;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 

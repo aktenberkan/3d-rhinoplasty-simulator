@@ -829,3 +829,55 @@ input[type="range"] {
 @media (max-width: 700px) {
   .hud-top-right { top: auto; bottom: 46px; right: 10px; flex-wrap: wrap; justify-content: flex-end; }
 }
+
+/* EXPERIMENTAL PREVIEW METADATA PANEL */
+.preview-meta-card {
+  margin-bottom: 12px;
+  background: #FFFDF5;
+  border: 1px solid #FDE68A;
+  border-radius: 12px;
+  padding: 11px 12px;
+}
+.preview-meta-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+  font-size: 11px;
+  color: #92400E;
+}
+.preview-meta-head span {
+  font-weight: 700;
+  background: var(--warning-bg);
+  border: 1px solid #FDE68A;
+  border-radius: 6px;
+  padding: 2px 6px;
+  font-size: 10px;
+}
+.preview-meta-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.preview-meta-grid > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 10.5px;
+  color: var(--text-secondary);
+  border-bottom: 1px dashed #F3E3B5;
+  padding-bottom: 4px;
+}
+.preview-meta-grid > div:last-child {
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+.preview-meta-grid strong {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px;
+  color: var(--text);
+  text-align: right;
+  word-break: break-word;
+}

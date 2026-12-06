@@ -152,6 +152,7 @@ export function ExportModal({
   }, [open, onClose]);
 
   if (!open) return null;
+  const isExperimental = Boolean(result?.experimental);
   const model = result?.model;
   const artifacts = result?.artifacts ?? {};
   const modifications = buildModifications(model, params, new Date().toISOString(), templateMm);
@@ -159,11 +160,13 @@ export function ExportModal({
   const noRealModel = API_MODE === 'mock' ? 'Demo modelde doku GLB içine gömülü; ayrı PNG yok.' : 'Sonuçta bu dosya yok.';
   const modBlock = !source
     ? 'Model yüklenmedi.'
-    : !bridge.available
-      ? 'Burun maskeleri bağlanmadı: ' + bridge.reason
-      : deformError
-        ? describeDeformError(deformError).text
-        : null;
+    : isExperimental
+      ? result!.experimental!.readonly_reason
+      : !bridge.available
+        ? 'Burun maskeleri bağlanmadı: ' + bridge.reason
+        : deformError
+          ? describeDeformError(deformError).text
+          : null;
   const attenuated = attenuationSummary(safetyReport);
 
   return (
@@ -182,16 +185,18 @@ export function ExportModal({
         <div className="export-required">
           <CircleCheck aria-hidden />
           <span>
-            Zorunlu teslim: <strong>GLB veya OBJ + doku</strong>. Tüm dosyalar aynı mesh topolojisini ve RH_Y_UP_Z_FORWARD eksenini kullanır.
+            {isExperimental
+              ? `${result!.experimental!.banner} • Yalnızca yerel deneysel önizleme çıktısıdır (production_allowed=false, mm_to_world=null).`
+              : <>Zorunlu teslim: <strong>GLB veya OBJ + doku</strong>. Tüm dosyalar aynı mesh topolojisini ve RH_Y_UP_Z_FORWARD eksenini kullanır.</>}
           </span>
         </div>
 
         <div className="export-options">
           <div className="export-group-label">3D Modeller</div>
           <Row
-            title={demo ? `Orijinal Model (${localName})` : 'Orijinal 3D Kafa Modeli'}
-            chip={source?.fileName ?? 'original.glb'}
-            desc={<Status state={orig} idle={demo ? `${localName}: kişiye özgü değil, gerçek rekonstrüksiyon değil. Doku gömülü.` : 'Düzenlenmemiş, doku gömülü GLB; baytlar değiştirilmeden indirilir'} />}
+            title={demo ? `Orijinal Model (${localName})` : isExperimental ? 'Deneysel FLAME Modeli (Onaysız)' : 'Orijinal 3D Kafa Modeli'}
+            chip={isExperimental ? 'flame_experimental_UNVERIFIED.glb' : (source?.fileName ?? 'original.glb')}
+            desc={<Status state={orig} idle={demo ? `${localName}: kişiye özgü değil, gerçek rekonstrüksiyon değil. Doku gömülü.` : isExperimental ? 'Kişisel fotoğraflardan üretilmiş salt-okunur deneysel GLB (onaysız eşleme)' : 'Düzenlenmemiş, doku gömülü GLB; baytlar değiştirilmeden indirilir'} />}
           >
             <button className="dl-btn" onClick={downloadOriginal} disabled={!source || orig.busy}>
               <Download aria-hidden /> GLB
@@ -221,9 +226,18 @@ export function ExportModal({
             </button>
             <FileLink label="OBJ" why="OBJ dönüşümü sonraki adımda eklenecek." />
           </Row>
-          <Row title="Fotoğraf Dokusu" chip="albedo.png" desc="OBJ ile birlikte kullanılan UV ten dokusu">
+          <Row title="Fotoğraf Dokusu" chip={isExperimental ? 'albedo_UNVERIFIED.png' : 'albedo.png'} desc="OBJ ile birlikte kullanılan UV ten dokusu">
             <FileLink href={artifacts.texture} label="PNG İndir" icon={ImageIcon} why={noRealModel} />
           </Row>
+          {isExperimental && (
+            <Row
+              title="Deneysel Önizleme Metaverisi (Yerel)"
+              chip="reconstruction_metadata.json"
+              desc="Sadece yerel inceleme içindir; katılımcı görselleri veya model ikilisi GitHub'a yüklenmemelidir"
+            >
+              <FileLink href={artifacts.metadata} label="JSON İndir" icon={Code} why={noRealModel} />
+            </Row>
+          )}
 
           <div className="export-group-label">Değişiklik Kaydı</div>
           <Row

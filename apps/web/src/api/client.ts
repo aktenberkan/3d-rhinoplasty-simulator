@@ -9,6 +9,7 @@ import { mockClient } from './mock';
 
 export const API_MODE: 'mock' | 'api' = import.meta.env.VITE_API_MODE === 'api' ? 'api' : 'mock';
 export const API_BASE: string = (import.meta.env.VITE_API_BASE ?? 'http://localhost:8000').replace(/\/$/, '');
+export const FLAME_PREVIEW_MODE: boolean = API_MODE === 'api' && import.meta.env.VITE_FLAME_PREVIEW === '1';
 
 export class ApiRequestError extends Error {
   constructor(

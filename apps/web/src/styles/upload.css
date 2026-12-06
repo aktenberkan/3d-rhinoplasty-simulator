@@ -612,3 +612,37 @@
   outline: none;
 }
 .att-move:focus-within { border-color: var(--primary); }
+
+/* EXPERIMENTAL FLAME PREVIEW BANNER */
+.preview-warning-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 11px;
+  background: var(--warning-bg);
+  border: 1px solid #FDE68A;
+  color: #92400E;
+  border-radius: 12px;
+  padding: 12px 15px;
+  margin-bottom: 18px;
+  font-size: 12px;
+  line-height: 1.45;
+}
+.preview-warning-banner > svg {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin-top: 2px;
+  color: var(--warning);
+}
+.preview-warning-banner strong {
+  display: block;
+  font-size: 12.5px;
+  margin-bottom: 2px;
+}
+.preview-warning-banner code {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11px;
+  background: rgba(146, 64, 14, 0.08);
+  padding: 1px 4px;
+  border-radius: 4px;
+}

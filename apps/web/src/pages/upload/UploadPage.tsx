@@ -1,8 +1,8 @@
 import { ArrowLeftRight, ArrowRight, Box, Circle, CircleAlert, CircleCheck, CircleX, Expand, FlaskConical, FolderOpen, Image as ImageIcon, LoaderCircle, SkipForward, Star, TriangleAlert, UserCheck, Video, WandSparkles, X, type LucideIcon } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState, type DragEvent } from 'react';
-import { API_MODE } from '../../api/client';
+import { useCallback, useEffect, useRef, useState, type DragEvent, type ReactNode } from 'react';
+import { API_MODE, FLAME_PREVIEW_MODE, client } from '../../api/client';
 import { useSimulation } from '../../state/simulationStore';
-import type { JobState, ReconstructionFiles, ReconstructionResult } from '../../types/contracts';
+import type { Health, JobState, ReconstructionFiles, ReconstructionResult } from '../../types/contracts';
 import { BiometricRing, type BiometricRingHandle } from './BiometricRing';
 import {
   PROFILES,
@@ -52,6 +52,7 @@ function AttachmentRow({
   icon: Icon,
   onRemove,
   controls,
+  extraTools,
 }: {
   item?: SlotItem;
   title: string;
@@ -61,6 +62,7 @@ function AttachmentRow({
   icon: LucideIcon;
   onRemove(): void;
   controls?: SlotControls;
+  extraTools?: ReactNode;
 }) {
   const [over, setOver] = useState(false);
   const status = item?.status;
@@ -115,6 +117,7 @@ function AttachmentRow({
             )}
           </div>
         )}
+        {extraTools && <div className="att-tools">{extraTools}</div>}
       </div>
       <div className="att-actions">
         <span className="att-badge">{!item ? badge : status === 'ok' ? okBadge : 'Hatalı'}</span>
@@ -133,8 +136,27 @@ export function UploadPage() {
   const [consent, setConsent] = useState(false);
   const [banner, setBanner] = useState<Banner>(null);
   const [dragOver, setDragOver] = useState(false);
+  const [previewHealth, setPreviewHealth] = useState<Health | null>(null);
   const input = useRef<HTMLInputElement>(null);
   const ring = useRef<BiometricRingHandle>(null);
+
+  useEffect(() => {
+    if (API_MODE !== 'api') return;
+    let alive = true;
+    client
+      .health()
+      .then((h) => {
+        if (alive) setPreviewHealth(h);
+      })
+      .catch(() => {
+        if (alive) setPreviewHealth(null);
+      });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  const isPreviewMode = FLAME_PREVIEW_MODE || previewHealth?.experimental_preview === true;
 
   // Latest slots for async handlers (validation awaits between files).
   const slotsRef = useRef(slots);
@@ -333,12 +355,17 @@ export function UploadPage() {
     return '';
   };
   const isMockResult = phase.kind === 'ready' && phase.result.mock;
+  const isExperimentalResult = phase.kind === 'ready' && Boolean(phase.result.experimental);
 
   return (
     <>
       <section className="page-heading">
         <div>
-          <div className="eyebrow">ADIM 1 / 3 • 3D YÜZ TARAMA HAVUZU</div>
+          <div className="eyebrow">
+            {isPreviewMode
+              ? 'ADIM 1 / 3 • FLAME DENEYSEL ÖNİZLEME (YEREL)'
+              : 'ADIM 1 / 3 • 3D YÜZ TARAMA HAVUZU'}
+          </div>
           <h1>Hasta Görsellerini Yükleyin</h1>
           <p className="subtitle">
             Ön (0°), Sağ Çapraz (+45°) ve Sol Çapraz (-45°) fotoğraflarını yükledikçe 3D yüz tarama halkası tamamlanır.
@@ -359,6 +386,22 @@ export function UploadPage() {
           </div>
         )}
       </section>
+
+      {isPreviewMode && (
+        <div className="preview-warning-banner" role="note" data-testid="experimental-preview-banner">
+          <FlaskConical aria-hidden />
+          <div>
+            <strong>
+              {previewHealth?.banner ?? 'EXPERIMENTAL — UNVERIFIED ANATOMICAL MAPPING'} • FLAME Deneysel Önizleme
+            </strong>
+            <span>
+              Kişisel fotoğraflarınız yalnızca bu Mac üzerinde yerel olarak işlenir; GitHub veya dış sunucuya gönderilmez.
+              Anatomik eşleme, burun maskeleri ve milimetre ölçeği henüz onaylanmadığı için model salt-okunur üretilir (
+              <code>production_allowed=false</code>, <code>mm_to_world=null</code>).
+            </span>
+          </div>
+        </div>
+      )}
 
       <div className="upload-layout">
         <div className="drop-card">
@@ -483,6 +526,26 @@ export function UploadPage() {
               okBadge={`${profiles.length} / 2 eklendi`}
               icon={UserCheck}
               onRemove={() => remove(PROFILES)}
+              extraTools={
+                <>
+                  <button
+                    type="button"
+                    className="att-pick"
+                    disabled={busy}
+                    onClick={() => openPicker('right_profile')}
+                  >
+                    <FolderOpen aria-hidden /> Sağ +90° {slots.right_profile ? '✓' : 'Seç'}
+                  </button>
+                  <button
+                    type="button"
+                    className="att-pick"
+                    disabled={busy}
+                    onClick={() => openPicker('left_profile')}
+                  >
+                    <FolderOpen aria-hidden /> Sol -90° {slots.left_profile ? '✓' : 'Seç'}
+                  </button>
+                </>
+              }
             />
             <AttachmentRow
               item={slots.video}
@@ -515,7 +578,9 @@ export function UploadPage() {
                   {phase.kind === 'ready'
                     ? isMockResult
                       ? '3D Model Hazır ✓ (Mock)'
-                      : '3D Model Hazır ✓'
+                      : isExperimentalResult
+                        ? '3D Model Hazır ✓ (Deneysel Önizleme)'
+                        : '3D Model Hazır ✓'
                     : phase.kind === 'failed'
                       ? 'Model oluşturulamadı'
                       : 'Model üretiliyor...'}
@@ -561,6 +626,15 @@ export function UploadPage() {
                 <div className="validation-banner info" style={{ marginTop: 12 }}>
                   <FlaskConical aria-hidden />
                   <span>Mock sonuç: gerçek bir 3D rekonstrüksiyon değildir.</span>
+                </div>
+              )}
+
+              {isExperimentalResult && (
+                <div className="validation-banner warn" style={{ marginTop: 12 }} data-testid="experimental-result-note">
+                  <FlaskConical aria-hidden />
+                  <span>
+                    {phase.result.experimental?.banner}: Onaysız eşleme ile üretildi; stüdyo salt-okunur önizleme modundadır.
+                  </span>
                 </div>
               )}
 

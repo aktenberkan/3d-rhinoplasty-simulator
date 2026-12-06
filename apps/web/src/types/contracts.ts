@@ -49,6 +49,69 @@ export interface ModelArtifact {
   created_at?: string | null;
 }
 
+export interface PreviewExperimentalInfo {
+  banner: string;
+  review_status: string;
+  production_allowed: boolean;
+  likeness_review: string;
+  ground_truth_3d: boolean;
+  reference_kind: string;
+  readonly_reason: string;
+}
+
+export interface PreviewViewValidation {
+  accepted: boolean;
+  issues: string[];
+  yaw_deg?: number | null;
+  sharpness?: number | null;
+  brightness?: number | null;
+  original_size?: [number, number];
+  working_size?: [number, number];
+  normalizer_source?: string;
+}
+
+export interface PreviewMetadata {
+  experimental_banner?: string;
+  review_status?: string;
+  production_allowed?: boolean;
+  likeness_review?: string;
+  ground_truth_3d?: boolean;
+  reference_kind?: string;
+  weights_sha256?: string;
+  mapping_sha256?: string;
+  mapping_review_status?: string;
+  device?: string;
+  person_conditioned?: boolean;
+  shape_norm?: number;
+  nose_refinement?: string;
+  nose_tools_disabled_reason?: string;
+  source_views?: string[];
+  skipped_views?: Record<string, { issues?: string[]; message?: string }>;
+  view_validations?: Record<string, PreviewViewValidation>;
+  timings?: Record<string, number>;
+  texture?: {
+    occupied_texels?: number;
+    photo_texels?: number;
+    photo_fraction?: number;
+    fallback_fraction?: number;
+  };
+  mesh?: {
+    vertex_count?: number;
+    face_count?: number;
+    vertex_order_hash?: string;
+  };
+  mesh_integrity?: {
+    collapsed_faces?: number;
+    inverted_relative_to_reference?: number;
+    invalid_vertex_normals?: number;
+  };
+  scale?: {
+    unit: string;
+    mm_to_world: number | null;
+    source: string;
+  };
+}
+
 export interface ReconstructionResult {
   job_id: string;
   status: 'ready';
@@ -61,6 +124,7 @@ export interface ReconstructionResult {
     photo_projected_texture: boolean;
     nose_tools: string[];
   };
+  experimental?: PreviewExperimentalInfo;
   /** Set only by the mock client. The UI must label such results as mock. */
   mock?: true;
 }
@@ -70,6 +134,10 @@ export interface Health {
   model_status: 'not_ready' | 'adapter_configured';
   adapter_available: boolean;
   code: string | null;
+  experimental_preview?: boolean;
+  review_status?: string;
+  production_allowed?: boolean;
+  banner?: string;
 }
 
 /** Field names match the multipart fields of POST /api/v1/reconstruct. */

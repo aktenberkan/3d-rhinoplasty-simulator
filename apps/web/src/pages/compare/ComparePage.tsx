@@ -76,7 +76,7 @@ function CurtainDivider({ value, onChange }: { value: number; onChange(v: number
 }
 
 export function ComparePage({ edit }: { edit: EditedModel }) {
-  const { params, setStep } = useSimulation();
+  const { params, setStep, result } = useSimulation();
   const { model, source, isDemo, localLabel, bridge, afterPositions, deformError, safetyReport } = edit;
   const [mode, setMode] = useState<Mode>('sbs');
   const [camera, setCamera] = useState<Request<CameraKey>>({ value: 'front', nonce: 1 });
@@ -122,6 +122,11 @@ export function ComparePage({ edit }: { edit: EditedModel }) {
             {localLabel && (
               <span className="demo-pill compare-demo" title="Kullanıcının fotoğraflarından üretilmedi: gerçek rekonstrüksiyon değil">
                 <FlaskConical aria-hidden /> {localLabel}
+              </span>
+            )}
+            {result?.experimental && (
+              <span className="demo-pill compare-demo" title={result.experimental.readonly_reason}>
+                <FlaskConical aria-hidden /> {result.experimental.banner}
               </span>
             )}
           </h1>
@@ -196,11 +201,13 @@ export function ComparePage({ edit }: { edit: EditedModel }) {
           <h3>Uygulanan Estetik Parametre Özeti</h3>
           <span className="delta-meta">
             {localLabel && <span className="demo-note">{localLabel.split(' • ')[0]} • </span>}
-            {bridge.source === 'api' && bridge.mmToWorld === null
-              ? 'Ölçek kalibre edilmedi (yalnızca rotasyon)'
-              : isDemo
-                ? `Ölçek: mm (${source?.kind === 'template' ? 'şablon' : 'demo'} ölçeği)`
-                : 'Ölçek: mm (tahmini)'}{' '}
+            {result?.experimental
+              ? 'Deneysel salt-okunur önizleme • Ölçek: null'
+              : bridge.source === 'api' && bridge.mmToWorld === null
+                ? 'Ölçek kalibre edilmedi (yalnızca rotasyon)'
+                : isDemo
+                  ? `Ölçek: mm (${source?.kind === 'template' ? 'şablon' : 'demo'} ölçeği)`
+                  : 'Ölçek: mm (tahmini)'}{' '}
             • Sabit mesh topolojisi
           </span>
         </div>

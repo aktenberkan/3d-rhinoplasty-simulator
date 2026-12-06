@@ -101,6 +101,15 @@ export function useDeformationBridge(
       return;
     }
     if (!result) return;
+    if (result.experimental || result.capabilities?.editable_mesh === false) {
+      setBridge(
+        pendingBridge(
+          result.experimental?.readonly_reason ??
+            'Deneysel önizleme salt-okunurdur: onaylı burun maskeleri yok.',
+        ),
+      );
+      return;
+    }
     let alive = true;
     setBridge(pendingBridge('Burun maskeleri yükleniyor…'));
     loadApiBridge(result, baseline)

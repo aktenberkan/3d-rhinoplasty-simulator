@@ -1,6 +1,6 @@
 import { ChevronRight, Clock } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
-import { API_MODE, client } from '../api/client';
+import { API_MODE, FLAME_PREVIEW_MODE, client } from '../api/client';
 import { useSimulation } from '../state/simulationStore';
 
 function formatElapsed(ms: number): string {
@@ -16,7 +16,7 @@ const SPEED_TIERS = [
 ];
 
 function SpeedGauge() {
-  const { timer } = useSimulation();
+  const { timer, result } = useSimulation();
   const running = timer.startedAt !== null && timer.stoppedAt === null;
   const [now, setNow] = useState(performance.now());
 
@@ -27,11 +27,12 @@ function SpeedGauge() {
   }, [running]);
 
   const idle = timer.startedAt === null;
+  const isExperimental = Boolean(result?.experimental || FLAME_PREVIEW_MODE);
   const elapsed = idle ? 0 : Math.max(0, (timer.stoppedAt ?? now) - timer.startedAt!);
   const sec = elapsed / 1000;
-  // A failed run keeps its time on screen but never earns a bonus.
-  const tier = timer.failed ? undefined : SPEED_TIERS.find((t) => sec < t.limit);
-  const tierAttr = idle ? 'idle' : String(tier?.bonus ?? 0);
+  // A failed or experimental unverified run never claims a hackathon speed bonus.
+  const tier = timer.failed || isExperimental ? undefined : SPEED_TIERS.find((t) => sec < t.limit);
+  const tierAttr = idle || isExperimental ? 'idle' : String(tier?.bonus ?? 0);
 
   return (
     <div
@@ -52,7 +53,19 @@ function SpeedGauge() {
           </span>
         ))}
       </span>
-      <span className="sg-bonus">{idle ? 'Hedef < 1 dk' : timer.failed ? 'Model oluşmadı • bonus yok' : tier ? `+${tier.bonus} Hız Bonusu` : 'Bonus süresi aşıldı'}</span>
+      <span className="sg-bonus">
+        {idle
+          ? isExperimental
+            ? 'Deneysel önizleme'
+            : 'Hedef < 1 dk'
+          : timer.failed
+            ? 'Model oluşmadı • bonus yok'
+            : isExperimental
+              ? 'Deneysel yerel süre • bonus yok'
+              : tier
+                ? `+${tier.bonus} Hız Bonusu`
+                : 'Bonus süresi aşıldı'}
+      </span>
     </div>
   );
 }
@@ -75,9 +88,11 @@ function BackendPill() {
         .then((h) => {
           if (!alive) return;
           setState(
-            h.adapter_available
-              ? { tone: '', text: 'API + AI adaptörü hazır' }
-              : { tone: 'warn', text: 'API bağlı • AI adaptörü hazır değil' },
+            h.experimental_preview
+              ? { tone: 'warn', text: 'FLAME Deneysel Önizleme • Onaysız Eşleme (Yerel)' }
+              : h.adapter_available
+                ? { tone: '', text: 'API + AI adaptörü hazır' }
+                : { tone: 'warn', text: 'API bağlı • AI adaptörü hazır değil' },
           );
         })
         .catch(() => alive && setState({ tone: 'off', text: "API'ye ulaşılamıyor" }));

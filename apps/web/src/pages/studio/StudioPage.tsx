@@ -1,5 +1,6 @@
 import { ArrowRight, Circle, Columns2, Crosshair, FileOutput, FlaskConical, Grid3x3, Minus, Move, Palette, Plus, RefreshCw, Ruler, Search, Square, Video, WandSparkles } from 'lucide-react';
 import { useMemo, useRef, useState } from 'react';
+import { usePreviewMetadata } from '../../api/usePreviewMetadata';
 import { CORE_KEYS, type CoreKey, type ToolKey } from '../../studio/tools';
 import { Topbar } from '../../components/Topbar';
 import { useSimulation } from '../../state/simulationStore';
@@ -12,7 +13,8 @@ import { ToolPanel } from './ToolPanel';
 import '../../styles/studio.css';
 
 export function StudioPage({ edit }: { edit: EditedModel }) {
-  const { setStep } = useSimulation();
+  const { setStep, result } = useSimulation();
+  const previewMetadata = usePreviewMetadata(result);
   const [split, setSplit] = useState(false);
   const [shading, setShading] = useState<Shading>('texture');
   const [camera, setCamera] = useState<Request<CameraKey>>({ value: 'front', nonce: 1 });
@@ -117,6 +119,15 @@ export function StudioPage({ edit }: { edit: EditedModel }) {
                   <FlaskConical aria-hidden /> {localLabel}
                 </span>
               )}
+              {result?.experimental && (
+                <span
+                  className="demo-pill"
+                  data-testid="studio-experimental-badge"
+                  title={result.experimental.readonly_reason}
+                >
+                  <FlaskConical aria-hidden /> {result.experimental.banner} • Salt-Okunur
+                </span>
+              )}
             </div>
 
             <div className="hud-top-right">
@@ -190,16 +201,27 @@ export function StudioPage({ edit }: { edit: EditedModel }) {
             </div>
             <span className="scale-note">
               <Ruler aria-hidden />{' '}
-              {bridge.source === 'api' && bridge.mmToWorld === null
-                ? 'Ölçek kalibre edilmedi: yalnızca rotasyon (°)'
-                : isDemo
-                  ? `Birimler: mm (${source?.kind === 'template' ? 'şablon' : 'demo'} ölçeği)`
-                  : 'Birimler: mm (tahmini)'}
+              {result?.experimental
+                ? 'Deneysel salt-okunur önizleme • mm_to_world: null • üretim dışı'
+                : bridge.source === 'api' && bridge.mmToWorld === null
+                  ? 'Ölçek kalibre edilmedi: yalnızca rotasyon (°)'
+                  : isDemo
+                    ? `Birimler: mm (${source?.kind === 'template' ? 'şablon' : 'demo'} ölçeği)`
+                    : 'Birimler: mm (tahmini)'}
             </span>
           </div>
         </div>
 
-        <ToolPanel bridge={bridge} deformError={deformError} safetyReport={safetyReport} onActivate={(cam) => goCamera(cam, true)} onSelect={setActiveTool} onCompare={() => setStep('compare')} />
+        <ToolPanel
+          bridge={bridge}
+          deformError={deformError}
+          safetyReport={safetyReport}
+          experimental={result?.experimental}
+          previewMetadata={previewMetadata}
+          onActivate={(cam) => goCamera(cam, true)}
+          onSelect={setActiveTool}
+          onCompare={() => setStep('compare')}
+        />
       </section>
 
       <ExportModal

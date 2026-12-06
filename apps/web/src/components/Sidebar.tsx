@@ -11,11 +11,30 @@ const STEPS: Array<{ step: Step; n: number; label: string }> = [
 function ModelMetaCard() {
   const { result } = useSimulation();
   const model = result?.model;
+  const isExperimental = Boolean(result?.experimental);
   const rows: Array<[string, string]> = [
     ['Denek Kodu', model?.subject_id ?? 'K1 (mock)'],
     ['Topoloji', model ? `${model.mesh.vertex_count.toLocaleString('tr-TR')} vertex` : 'Yerel model (mock)'],
-    ['Doku Kaynağı', model?.texture.source === 'projected_user_photos' ? 'Foto UV' : model ? 'Yok' : 'Yerel doku (mock)'],
-    ['Ölçek', !model ? 'mm (yerel model ölçeği)' : model.scale.mm_to_world ? 'mm (tahmini)' : 'Kalibre edilmedi • yalnızca rotasyon'],
+    [
+      'Doku Kaynağı',
+      model?.texture.source === 'projected_user_photos'
+        ? isExperimental
+          ? 'Foto UV (gözlenmeyen gri)'
+          : 'Foto UV'
+        : model
+          ? 'Yok'
+          : 'Yerel doku (mock)',
+    ],
+    [
+      'Ölçek',
+      !model
+        ? 'mm (yerel model ölçeği)'
+        : isExperimental
+          ? 'Deneysel • onaysız (salt-okunur)'
+          : model.scale.mm_to_world
+            ? 'mm (tahmini)'
+            : 'Kalibre edilmedi • yalnızca rotasyon',
+    ],
   ];
   return (
     <div className="meta-card">

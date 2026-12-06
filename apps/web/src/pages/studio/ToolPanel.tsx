@@ -18,6 +18,7 @@ import { PRESET_BY_KEY } from '../../three/cameraPresets';
 import type { DeformationBridge } from '../../three/DeformationBridge';
 import { AttenuationNote, DeformErrorNote } from '../../components/DeformNotes';
 import type { WidthSafetyReport } from '../../three/deform';
+import type { PreviewExperimentalInfo, PreviewMetadata } from '../../types/contracts';
 
 function ToolSlider({ tool, onActivate, onSelect, blocked }: {
   tool: ToolDef;
@@ -127,10 +128,90 @@ function ChangeCaption() {
   );
 }
 
+function ExperimentalMetadataCard({
+  experimental,
+  metadata,
+}: {
+  experimental: PreviewExperimentalInfo;
+  metadata: PreviewMetadata | null;
+}) {
+  const skippedEntries = Object.entries(metadata?.skipped_views ?? {});
+  const coveragePct =
+    typeof metadata?.texture?.photo_fraction === 'number'
+      ? `%${(metadata.texture.photo_fraction * 100).toFixed(1)}`
+      : '—';
+  const totalSec =
+    typeof metadata?.timings?.total_backend_ms === 'number'
+      ? `${(metadata.timings.total_backend_ms / 1000).toFixed(2)} sn`
+      : '—';
+  const fitSec =
+    typeof metadata?.timings?.multiview_fit_ms === 'number'
+      ? `${(metadata.timings.multiview_fit_ms / 1000).toFixed(2)} sn`
+      : '—';
+  const texSec =
+    typeof metadata?.timings?.texture_ms === 'number'
+      ? `${(metadata.timings.texture_ms / 1000).toFixed(2)} sn`
+      : '—';
+  const collapsed = metadata?.mesh_integrity?.collapsed_faces ?? 0;
+  const inverted = metadata?.mesh_integrity?.inverted_relative_to_reference ?? 0;
+  return (
+    <div className="preview-meta-card" data-testid="experimental-metadata-card">
+      <div className="preview-meta-head">
+        <strong>{experimental.banner}</strong>
+        <span>Onaysız • Salt-Okunur</span>
+      </div>
+      <div className="preview-meta-grid">
+        <div>
+          <span>Kullanılan Açılar</span>
+          <strong>{metadata?.source_views?.join(', ') || 'Yükleniyor…'}</strong>
+        </div>
+        <div>
+          <span>Atlanan Açılar</span>
+          <strong>
+            {skippedEntries.length
+              ? skippedEntries.map(([k, v]) => `${k} (${v.issues?.join(', ') || 'atlandı'})`).join('; ')
+              : 'Yok'}
+          </strong>
+        </div>
+        <div>
+          <span>Cihaz / Model SHA</span>
+          <strong>
+            {metadata?.device ?? '—'} • {metadata?.weights_sha256?.slice(0, 12) ?? '—'}
+          </strong>
+        </div>
+        <div>
+          <span>Aşama Süreleri</span>
+          <strong>
+            Toplam {totalSec} (Fit {fitSec} · Doku {texSec})
+          </strong>
+        </div>
+        <div>
+          <span>Fotoğraf Doku Kapsamı</span>
+          <strong>{coveragePct} (gözlenmeyen alan gri)</strong>
+        </div>
+        <div>
+          <span>Mesh Bütünlüğü</span>
+          <strong>
+            {metadata?.mesh?.vertex_count ?? '—'}v / {metadata?.mesh?.face_count ?? '—'}f • Çöken:{collapsed} Ters:{inverted}
+          </strong>
+        </div>
+        <div>
+          <span>Kişisel Uyum / Ölçek</span>
+          <strong>
+            shape_norm={typeof metadata?.shape_norm === 'number' ? metadata.shape_norm.toFixed(2) : '—'} • mm_to_world=null
+          </strong>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export function ToolPanel({
   bridge,
   deformError,
   safetyReport,
+  experimental,
+  previewMetadata,
   onActivate,
   onSelect,
   onCompare,
@@ -138,6 +219,8 @@ export function ToolPanel({
   bridge: DeformationBridge;
   deformError: string | null;
   safetyReport: WidthSafetyReport | null;
+  experimental?: PreviewExperimentalInfo;
+  previewMetadata?: PreviewMetadata | null;
   onActivate(cam: CameraKey): void;
   /** The focused tool (its region is tinted on the model); null when none. */
   onSelect?(key: ToolKey | null): void;
@@ -198,6 +281,9 @@ export function ToolPanel({
       )}
 
       <div className="sliders-scroll">
+        {experimental && (
+          <ExperimentalMetadataCard experimental={experimental} metadata={previewMetadata ?? null} />
+        )}
         <div className="tool-panel active">
           {keys.map((k) => (
             <ToolSlider
@@ -205,7 +291,13 @@ export function ToolPanel({
               tool={TOOL_BY_KEY[k]}
               onActivate={onActivate}
               onSelect={onSelect}
-              blocked={(CORE_KEYS as readonly ToolKey[]).includes(k) ? bridge.toolBlock(k as CoreKey) : null}
+              blocked={
+                experimental
+                  ? experimental.readonly_reason
+                  : (CORE_KEYS as readonly ToolKey[]).includes(k)
+                    ? bridge.toolBlock(k as CoreKey)
+                    : null
+              }
             />
           ))}
         </div>
