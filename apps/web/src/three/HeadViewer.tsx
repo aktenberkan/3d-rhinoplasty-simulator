@@ -199,7 +199,7 @@ function DiffHeat({ geometry, baseline, full }: { geometry: BufferGeometry; base
       c[i * 4] = 1;
       c[i * 4 + 1] = 0.85 * (1 - t);
       c[i * 4 + 2] = 0.1;
-      c[i * 4 + 3] = t < 0.02 ? 0 : 0.25 + 0.6 * t;
+      c[i * 4 + 3] = t < 0.1 ? 0 : 0.25 + 0.6 * t;
     }
     heat.attributes.color.needsUpdate = true;
   });

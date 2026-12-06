@@ -49,7 +49,7 @@
 
 **Change:** Contract ranges widened in `shared/contracts/changes.schema.json`, `geometry/deform.py` LIMITS, `apps/web/src/three/deform.ts` LIMITS and `studio/tools.ts`: hump −6..4 (was −4..2), projection −5..6 (−4..4), rotation −25..15 (−15..15), tip width −6..2 (−3..1), alar −8..4 (−4..2), bridge −4..4 (−2..2). Studio: heat-map button (flame icon; yellow → red up to 2 mm of displacement) and a preview boost segment (Gerçek / Vurgu ×2 / ×3) that only scales the on-screen edit; export and labels keep real mm.
 **Logic:** User: edits too weak to see. Measured: width tools move ≤1 mm per side at the old limits. New limits picked by a Python sweep on 8 FLAME jobs: hump −6 and projection −5 pass on all; −7/−6 fail on some; rotation +10 passes, +15 already failed (left at 15, web scales the whole edit down); −20 passes. Widths attenuate a little at the new extremes (tip −6 → 0.72–0.78), which the guard already reports.
-**Verification:** pytest 218 passed / 1 skipped; parity (failures []), parity:b 163/163, check:head 10/10, check:soft-tissue, check:bonus-tools, tsc and vite build all pass. Browser check in progress at the time of the push.
+**Verification:** pytest 218 passed / 1 skipped; parity (failures []), parity:b 163/163, check:head 10/10, check:soft-tissue, check:bonus-tools, tsc and vite build all pass. Browser (125, FLAME): new slider limits shown, heat map marks the nose (threshold 0.2 mm so soft-tissue drift stays clear), ×3 boost visibly lowers the dorsum in profile.
 **Debt:** the contract change affects every consumer of changes.schema.json; teammates must pull it. Docs that quote the old ranges were not updated.
 
 ## 2026-12-06 — Studio: region tint no longer hides the edit
