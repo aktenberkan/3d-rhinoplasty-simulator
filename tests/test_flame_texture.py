@@ -239,3 +239,108 @@ def test_invalid_min_normal_z_rejected(bad):
 def test_invalid_dominant_ratio_rejected(bad):
     with pytest.raises(ValueError, match="dominant_ratio"):
         bake(None, None, None, None, [], dominant_ratio=bad)
+
+
+def test_photometric_max_rgb_diff_rejects_incompatible_ghost_view():
+    faces = np.array([[0, 1, 2]])
+    vertices = np.array([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]])
+    projected = np.array([[2.0, 2.0, 0.0], [20.0, 2.0, 0.0], [2.0, 20.0, 0.0]])
+    uv, ef, _, size = triangle_atlas(faces)
+    views = [
+        dict(name="front", image=np.full((25, 25, 3), [210, 170, 145], np.uint8), vertices=vertices, projected=projected, weight=2.0),
+        dict(name="side", image=np.full((25, 25, 3), [25, 40, 240], np.uint8), vertices=vertices, projected=projected, weight=1.5),
+    ]
+    tex, cov, diag = bake(
+        faces,
+        uv,
+        ef,
+        size,
+        views,
+        dominant_ratio=0.35,
+        photometric_max_rgb_diff=45.0,
+        return_diagnostics=True,
+    )
+    np.testing.assert_allclose(tex[5, 5], [210, 170, 145], atol=1)
+    assert cov["view_contributions"]["front"] > 0
+    assert cov["view_contributions"]["side"] == 0
+    assert cov["multi_view_conflict_texels"] == 0
+    assert not diag["conflict_mask"].any()
+
+
+def test_hybrid_mask_composition_gating_clothing_rejection_and_ear_neutral_fallback():
+    from ai.flame2023.preview_segmentation import (
+        SURFACE_REGION_EARS,
+        SURFACE_REGION_FACE,
+        SURFACE_REGION_NECK,
+        SURFACE_REGION_SCALP,
+        compose_hybrid_region_masks,
+        flame_surface_regions,
+    )
+
+    # Synthetic template triangles covering face, scalp, neck, left ear, and unobserved right ear.
+    v = np.array(
+        [
+            [-0.02, 0.01, 0.05], [0.02, 0.01, 0.05], [0.0, 0.03, 0.05],       # face (0)
+            [-0.02, 0.09, -0.01], [0.02, 0.09, -0.01], [0.0, 0.11, -0.01],    # scalp (2)
+            [0.02, -0.10, -0.01], [-0.02, -0.10, -0.01], [0.0, -0.12, -0.01], # neck (3), +Z normal
+            [0.08, 0.00, -0.05], [0.09, 0.00, -0.05], [0.085, 0.02, -0.05],   # unobserved ear (1)
+        ],
+        dtype=float,
+    )
+    faces = np.array([[0, 1, 2], [3, 4, 5], [6, 7, 8], [9, 10, 11]], dtype=np.int32)
+    regions = flame_surface_regions(v, faces)
+    assert list(regions) == [SURFACE_REGION_FACE, SURFACE_REGION_SCALP, SURFACE_REGION_NECK, SURFACE_REGION_EARS]
+
+    # Low-resolution (64x64) probabilities upsampled to (128x128) source image.
+    probs = np.zeros((64, 64, 6), dtype=np.float32)
+    probs[:, :, 0] = 1.0  # background everywhere initially
+    # Face skin patch in upper-left/center, hair patch top, neck body-skin bottom, clothes on right half.
+    probs[18:42, 16:40, :] = [0, 0, 0, 1, 0, 0]     # face-skin
+    probs[6:18, 16:40, :] = [0, 1, 0, 0, 0, 0]      # hair
+    probs[42:56, 16:40, :] = [0, 0, 1, 0, 0, 0]     # body-skin (neck)
+    probs[:, 40:, :] = [0, 0, 0, 0, 1, 0]           # clothes on right side must be strictly rejected
+
+    landmarks = np.array([[36.0, 38.0], [74.0, 38.0], [74.0, 78.0], [36.0, 78.0]], dtype=np.float32)
+    rm = compose_hybrid_region_masks((128, 128), landmarks, probs)
+
+    # Clothes and background regions are rejected across all surface masks.
+    for rid in (SURFACE_REGION_FACE, SURFACE_REGION_EARS, SURFACE_REGION_SCALP, SURFACE_REGION_NECK):
+        assert rm[rid].shape == (128, 128)
+        assert float(rm[rid][:, 86:].max()) == 0.0  # clothes
+        assert float(rm[rid][0:6, :].max()) == 0.0  # background
+
+    # Face preserves interior high-res tessellation/skin, scalp gets hair, neck gets body-skin.
+    assert float(rm[SURFACE_REGION_FACE][58, 55]) > 0.7
+    assert float(rm[SURFACE_REGION_SCALP][24, 55]) > 0.7
+    assert float(rm[SURFACE_REGION_NECK][96, 55]) > 0.7
+    # Neck refuses scalp hair in lower clothing/background zone.
+    assert float(rm[SURFACE_REGION_NECK][118, 55]) == 0.0
+
+    # Project face/scalp/neck into left image half; project unobserved ear off-canvas -> remains neutral gray 128.
+    projected = np.array(
+        [
+            [42, 42, 0.1], [70, 42, 0.1], [56, 72, 0.1],       # face -> face-skin region
+            [42, 20, 0.1], [70, 20, 0.1], [56, 32, 0.1],       # scalp -> hair region
+            [70, 92, 0.1], [42, 92, 0.1], [56, 104, 0.1],      # neck -> body-skin region
+            [140, 60, 0.1], [150, 60, 0.1], [145, 70, 0.1],    # ear outside frame -> unobserved neutral gray
+        ],
+        dtype=float,
+    )
+    img = np.full((128, 128, 3), [30, 60, 220], np.uint8)  # distinct blue on right side (clothes/bg)
+    img[:, :78] = [210, 175, 150]
+    uv, ef, _, size = triangle_atlas(faces)
+    tex, cov = bake(
+        faces,
+        uv,
+        ef,
+        size,
+        [dict(name="front", image=img, vertices=v, projected=projected, region_masks=rm)],
+        face_regions=regions,
+    )
+    assert cov["region_gated_masking"] is True
+    assert cov["region_coverage"]["face"] > 0.5
+    assert cov["region_coverage"]["scalp"] > 0.5
+    assert cov["region_coverage"]["neck"] > 0.5
+    assert cov["region_coverage"]["ears"] == 0.0
+    # Unobserved ear chart (face index 3 -> tile col=1, row=1 -> pixels 16..32, 16..32) stays neutral gray 128.
+    np.testing.assert_array_equal(tex[16:32, 16:32], np.full((16, 16, 3), 128, np.uint8))

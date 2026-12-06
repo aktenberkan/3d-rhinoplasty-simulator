@@ -42,6 +42,16 @@ FaceMesh V2 card is also at
 https://storage.googleapis.com/mediapipe-assets/Model%20Card%20MediaPipe%20Face%20Mesh%20V2.pdf.
 This model detects observations; it is not a licensed FLAME anatomical correspondence.
 
+MediaPipe SelfieMulticlass (`selfie_multiclass_256x256.tflite`) is **not** committed to
+the repository; for local experimental preview full-head mode it is loaded only from a
+checksum-pinned private file outside Git:
+https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_multiclass_256x256/float32/latest/selfie_multiclass_256x256.tflite
+SHA256 `c6748b1253a99067ef71f7e26ca71096cd449baefa8f101900ea23016507e0e0`, Apache 2.0
+(Google MediaPipe SelfieMulticlass 256x256 model card; classes: `background`, `hair`,
+`body-skin`, `face-skin`, `clothes`, `others`). Non-commercial third-party models/weights
+evaluated offline during research (e.g. CelebAMask-HQ BiSeNet, 3DDFA_V2 300W-LP/BFM) are
+excluded from this repository.
+
 Direct runtime wheel license metadata was inspected locally:
 
 | Package | Tested version | License metadata |

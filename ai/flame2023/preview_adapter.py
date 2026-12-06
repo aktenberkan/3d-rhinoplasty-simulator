@@ -30,6 +30,21 @@ from .landmarks import SurfaceLandmarks
 from .mesh_export import export_checked
 from .model import FlameModel
 from .parameters import choose_device
+from .preview_cameras import (
+    FIXED_PINHOLE_F_REL,
+    fit_preview_pinhole,
+    fit_preview_staged_nasal,
+    pinhole_project,
+    resolve_camera_model,
+)
+from .preview_segmentation import (
+    SELFIE_SEGMENTER_METADATA,
+    VerifiedSelfieMulticlassSegmenter,
+    compose_hybrid_region_masks,
+    flame_surface_regions,
+    resolve_requested_texture_mode,
+    resolve_segmenter_model_path,
+)
 from .provenance import code_provenance, runtime_provenance
 from .texture_projection import bake, face_skin_mask, triangle_atlas
 from .validation import mesh_integrity
@@ -50,9 +65,33 @@ PREVIEW_VIEW_WEIGHTS = {
     "right_profile": 0.15,
     "left_profile": 0.15,
 }
+PREVIEW_FULLHEAD_VIEW_WEIGHTS = {
+    "front": 4.0,
+    "right_45": 1.6,
+    "left_45": 1.6,
+    "right_profile": 0.45,
+    "left_profile": 0.45,
+}
 PREVIEW_NORMAL_POWER = 4.5
 PREVIEW_MIN_NORMAL_Z = 0.18
 PREVIEW_DOMINANT_RATIO = 0.35
+PREVIEW_FULLHEAD_NORMAL_POWER = 4.0
+PREVIEW_FULLHEAD_MIN_NORMAL_Z = 0.16
+PREVIEW_FULLHEAD_DOMINANT_RATIO = 0.35
+PREVIEW_FULLHEAD_PHOTOMETRIC_MAX_DIFF = 45.0
+LANDMARK_WEIGHT_TIERS = {
+    "sliding_cheek_jaw_malar_0.25": ("gonion_", "jaw_mid_", "malar_lateral_", "cheek_prom_"),
+    "brow_upper_lid_lower_lip_0.5": ("brow_inner_", "brow_mid_", "eye_upper_", "lip_lower_center"),
+    "outer_boundary_0.7": (
+        "temple_",
+        "zygoma_",
+        "cheek_mid_",
+        "jaw_upper_",
+        "brow_outer_",
+        "chin_side_",
+        "forehead_center",
+    ),
+}
 
 
 def resolve_preview_mapping_path(mapping_path: str | Path | None = None) -> Path:
@@ -85,10 +124,18 @@ def preview_fit_config() -> FitConfig:
 
 
 def apply_preview_landmark_weights(visible: torch.Tensor, names: list[str]) -> torch.Tensor:
+    """Apply Phase 2 Experiment E robust correspondence weights across the 51-point dense set."""
     weighted = visible.clone()
+    tier_025 = LANDMARK_WEIGHT_TIERS["sliding_cheek_jaw_malar_0.25"]
+    tier_050 = LANDMARK_WEIGHT_TIERS["brow_upper_lid_lower_lip_0.5"]
+    tier_070 = LANDMARK_WEIGHT_TIERS["outer_boundary_0.7"]
     for li, name in enumerate(names):
-        if name.startswith("gonion_") or name.startswith("jaw_mid_"):
-            weighted[:, li] *= 0.4
+        if any(name.startswith(prefix) or name == prefix for prefix in tier_025):
+            weighted[:, li] *= 0.25
+        elif any(name.startswith(prefix) or name == prefix for prefix in tier_050):
+            weighted[:, li] *= 0.5
+        elif any(name.startswith(prefix) or name == prefix for prefix in tier_070):
+            weighted[:, li] *= 0.7
     return weighted
 
 SCALE = dict(unit="mm_estimated", mm_to_world=None, source="pending_calibration")
@@ -116,11 +163,16 @@ PROBLEM_MESSAGES_TR = {
 def _describe_view_issues(role: str, issues: list[str], obs: dict) -> str:
     label = ROLE_LABELS_TR[role]
     face_count = int(obs.get("face_count", 0))
+    profile_hint = (
+        " Opsiyonel profil için 70–80° açı, yüksek çözünürlük, aynı kamera/odak/mesafe ve nötr ifade önerilir."
+        if role in {"right_profile", "left_profile"}
+        else ""
+    )
     if "expected_exactly_one_face" in issues:
         if face_count == 0:
             return (
                 f"{label}: Fotoğrafta yüz tespit edilemedi. "
-                "Aydınlık ortamda, yüzünüz tam kadrajda olacak şekilde yeniden yükleyin."
+                "Aydınlık ortamda, yüzünüz tam kadrajda olacak şekilde yeniden yükleyin." + profile_hint
             )
         return (
             f"{label}: Birden fazla yüz tespit edildi ({face_count}). "
@@ -134,7 +186,7 @@ def _describe_view_issues(role: str, issues: list[str], obs: dict) -> str:
             swap_hint = " Sağ +45° yerine Sol -45° fotoğrafını yüklemiş olabilirsiniz."
         elif role == "left_45" and yaw is not None and 20 <= float(yaw) <= 75:
             swap_hint = " Sol -45° yerine Sağ +45° fotoğrafını yüklemiş olabilirsiniz."
-        return f"{label}: Baş açısı beklenen aralıkta değil{yaw_note}.{swap_hint}"
+        return f"{label}: Baş açısı beklenen aralıkta değil{yaw_note}.{swap_hint}{profile_hint}"
     for key in (
         "blurred_face",
         "face_too_small",
@@ -243,14 +295,29 @@ class Flame2023LocalPreviewAdapter:
         task_path: str | Path | None = None,
         device: str | None = None,
         fit_config: FitConfig | None = None,
+        texture_mode: str | None = None,
+        segmenter_model_path: str | Path | None = None,
+        camera_model: str | None = None,
+        staged_nasal_refine: bool | None = None,
     ):
         self.allow_unverified = allow_unverified
         self.mapping_path = mapping_path
         self.task_path = task_path
         self.requested_device = device
         self.fit_config = fit_config
+        self.requested_texture_mode = texture_mode
+        self.segmenter_model_path = segmenter_model_path
+        self.requested_camera_model = camera_model
+        self.requested_staged_nasal_refine = staged_nasal_refine
         self.model: FlameModel | None = None
         self.detector: FaceDetector | None = None
+        self.segmenter: VerifiedSelfieMulticlassSegmenter | None = None
+        self.active_texture_mode: str = "face_only"
+        self.effective_texture_mode_request: str = "face_only"
+        self.texture_fallback_reason: str | None = None
+        self.active_camera_model: str = "weak_perspective"
+        self.staged_nasal_refine_enabled: bool = False
+        self.face_regions: np.ndarray | None = None
         self.mapping: SurfaceLandmarks | None = None
         self.arrays: dict | None = None
         self.metadata: dict | None = None
@@ -262,12 +329,38 @@ class Flame2023LocalPreviewAdapter:
             return
         if not self.allow_unverified or os.getenv("FLAME_ENABLE_LOCAL_UNVERIFIED_PREVIEW") != "1":
             raise AdapterUnavailable("local_unverified_preview_disabled")
-        mapping_file = resolve_preview_mapping_path(self.mapping_path)
+        try:
+            tex_mode_req = resolve_requested_texture_mode(self.requested_texture_mode)
+            cam_mode = resolve_camera_model(self.requested_camera_model)
+        except ValueError as exc:
+            raise AdapterUnavailable("flame_preview_invalid_flag") from exc
+        staged_env = os.getenv("FLAME_PREVIEW_STAGED_NASAL_REFINE", "0") == "1"
+        staged_refine = bool(
+            staged_env if self.requested_staged_nasal_refine is None else self.requested_staged_nasal_refine
+        )
+
         task_file = Path(self.task_path or os.getenv("FACE_LANDMARKER_PATH", DEFAULT_LANDMARKER_TASK)).expanduser()
-        if not mapping_file.is_file() or not task_file.is_file():
+        if not task_file.is_file():
             raise AdapterUnavailable("preview_local_assets_missing")
+
+        has_explicit_mapping = self.mapping_path is not None or bool(os.getenv("FLAME_PREVIEW_LANDMARK_MAPPING"))
+        mapping_file = resolve_preview_mapping_path(self.mapping_path)
+        if has_explicit_mapping and not mapping_file.is_file():
+            raise AdapterUnavailable("preview_local_assets_missing")
+
+        segmenter: VerifiedSelfieMulticlassSegmenter | None = None
+        active_tex_mode = "face_only"
+        fallback_reason: str | None = None
         try:
             arrays, meta = load_asset()
+            if not has_explicit_mapping and not mapping_file.is_file():
+                from scripts.build_dense_preview_mapping import build_mapping
+
+                dense_target = Path(DEFAULT_DENSE_PREVIEW_MAPPING)
+                build_mapping(Path(DEFAULT_PREVIEW_MAPPING), dense_target)
+                mapping_file = dense_target
+            if not mapping_file.is_file():
+                raise FileNotFoundError(f"preview_mapping_missing: {mapping_file}")
             document = json.loads(mapping_file.read_text())
             mapping = SurfaceLandmarks(
                 document, arrays["f"], meta["weights_sha256"], allow_unverified=True
@@ -277,6 +370,16 @@ class Flame2023LocalPreviewAdapter:
                 mapping.names
             ):
                 raise ValueError("six_nasal_correspondences_required")
+            if tex_mode_req in {"hybrid_fullhead", "auto"}:
+                seg_path = resolve_segmenter_model_path(self.segmenter_model_path)
+                if not seg_path.is_file():
+                    if tex_mode_req == "hybrid_fullhead":
+                        raise FileNotFoundError(f"segmenter_model_missing: {seg_path}")
+                    active_tex_mode = "face_only"
+                    fallback_reason = "segmenter_model_missing"
+                else:
+                    segmenter = VerifiedSelfieMulticlassSegmenter(seg_path)
+                    active_tex_mode = "hybrid_fullhead"
             device = choose_device(self.requested_device or os.getenv("FLAME_DEVICE", "cpu"))
             model = FlameModel(
                 arrays,
@@ -285,19 +388,31 @@ class Flame2023LocalPreviewAdapter:
             ).to(device)
             detector = FaceDetector(task_file)
         except (ValueError, FileNotFoundError, RuntimeError) as exc:
-            raise AdapterUnavailable("flame_preview_initialization_failed") from exc
+            if segmenter is not None:
+                segmenter.close()
+            raise AdapterUnavailable(f"flame_preview_initialization_failed:{exc}") from exc
         self.atlas = triangle_atlas(arrays["f"])
+        self.face_regions = flame_surface_regions(arrays["v_template"], arrays["f"])
         self.arrays = arrays
         self.metadata = meta
         self.mapping = mapping
         self.mapping_sha256 = sha256_file(mapping_file)
         self.model = model
         self.detector = detector
+        self.segmenter = segmenter
+        self.effective_texture_mode_request = tex_mode_req
+        self.active_texture_mode = active_tex_mode
+        self.texture_fallback_reason = fallback_reason
+        self.active_camera_model = cam_mode
+        self.staged_nasal_refine_enabled = staged_refine
 
     def close(self):
         if self.detector is not None:
             self.detector.close()
             self.detector = None
+        if self.segmenter is not None:
+            self.segmenter.close()
+            self.segmenter = None
         self.model = None
 
     def reconstruct_subject(
@@ -509,17 +624,54 @@ class Flame2023LocalPreviewAdapter:
 
         t = time.perf_counter()
         cfg = self.fit_config or preview_fit_config()
-        # Nose-aware fitting remains off until reviewed holdout evidence proves a nasal gain.
-        params, fit_report = fit(
-            self.model,
-            self.mapping,
-            target,
-            visible,
-            normalizer,
-            yaw_degrees=yaw,
-            config=cfg,
-            nose_aware=False,
-        )
+        centers = tensor([[0.5 * v["image"].shape[1] / v["norm_extent"], 0.5 * v["image"].shape[0] / v["norm_extent"]] for v in views])
+        if self.active_camera_model == "pinhole_fixed_f115":
+            params, fit_report, camera_meta, _ = fit_preview_pinhole(
+                self.model,
+                self.mapping,
+                target,
+                visible,
+                normalizer,
+                yaw_degrees=yaw,
+                centers=centers,
+                config=cfg,
+                f_rel=FIXED_PINHOLE_F_REL,
+            )
+            tx_ty_t = torch.as_tensor(camera_meta["tx_ty_template_units"], dtype=torch.float32, device=device)
+            tz_t = torch.as_tensor(camera_meta["tz_template_units"], dtype=torch.float32, device=device)
+
+            def proj_fn(pts, _prms):
+                return pinhole_project(pts, FIXED_PINHOLE_F_REL, tx_ty_t, tz_t, centers)
+        else:
+            # Nose-aware fitting remains off until reviewed holdout evidence proves a nasal gain.
+            params, fit_report = fit(
+                self.model,
+                self.mapping,
+                target,
+                visible,
+                normalizer,
+                yaw_degrees=yaw,
+                config=cfg,
+                nose_aware=False,
+            )
+            camera_meta = {"model": "weak_perspective", "f_rel": None, "tz_template_units": None}
+
+            def proj_fn(pts, prms):
+                return project(pts, prms.log_scale, prms.translation)
+
+        if self.staged_nasal_refine_enabled:
+            params, staged_report = fit_preview_staged_nasal(
+                self.model,
+                self.mapping,
+                params,
+                target,
+                visible,
+                normalizer,
+                cfg,
+                project_fn=proj_fn,
+            )
+        else:
+            staged_report = {"enabled": False}
         if device.type == "cuda":
             torch.cuda.synchronize()
         timings["multiview_fit_ms"] = (time.perf_counter() - t) * 1000
@@ -528,7 +680,7 @@ class Flame2023LocalPreviewAdapter:
 
         with torch.no_grad():
             posed = self.model(params.identity, params.expression, params.pose)
-            xy_proj_norm = project(posed, params.log_scale, params.translation).cpu().numpy()
+            xy_proj_norm = proj_fn(posed, params).cpu().numpy()
             posed_np = posed.cpu().numpy()
             canonical = (
                 self.model(
@@ -554,31 +706,64 @@ class Flame2023LocalPreviewAdapter:
 
         t = time.perf_counter()
         uv, faces, source, size = self.atlas
-        texture_views = [
-            dict(
-                name=v["name"],
-                image=v["image"],
-                vertices=posed_np[i],
-                projected=np.column_stack((xy_proj_norm[i] * v["norm_extent"], posed_np[i, :, 2])),
-                mask=face_skin_mask(
-                    v["image"].shape[:2], v["mp_landmarks"], erode_fraction=0.012, feather_fraction=0.03
-                ),
-                weight=PREVIEW_VIEW_WEIGHTS.get(v["name"], 1.0),
+        if self.active_texture_mode == "hybrid_fullhead":
+            if self.segmenter is None:
+                raise RuntimeError("hybrid_fullhead_segmenter_uninitialized")
+            texture_views = []
+            for i, v in enumerate(views):
+                probs = self.segmenter.probabilities(v["image"])
+                region_masks = compose_hybrid_region_masks(v["image"].shape[:2], v["mp_landmarks"], probs)
+                texture_views.append(
+                    dict(
+                        name=v["name"],
+                        image=v["image"],
+                        vertices=posed_np[i],
+                        projected=np.column_stack((xy_proj_norm[i] * v["norm_extent"], posed_np[i, :, 2])),
+                        region_masks=region_masks,
+                        weight=PREVIEW_FULLHEAD_VIEW_WEIGHTS.get(v["name"], 1.0),
+                    )
+                )
+            if progress is not None:
+                progress("texturing")
+            texture, coverage = bake(
+                self.arrays["f"],
+                uv,
+                faces,
+                size,
+                texture_views,
+                normal_power=PREVIEW_FULLHEAD_NORMAL_POWER,
+                min_normal_z=PREVIEW_FULLHEAD_MIN_NORMAL_Z,
+                dominant_ratio=PREVIEW_FULLHEAD_DOMINANT_RATIO,
+                face_regions=self.face_regions,
+                photometric_max_rgb_diff=PREVIEW_FULLHEAD_PHOTOMETRIC_MAX_DIFF,
             )
-            for i, v in enumerate(views)
-        ]
-        if progress is not None:
-            progress("texturing")
-        texture, coverage = bake(
-            self.arrays["f"],
-            uv,
-            faces,
-            size,
-            texture_views,
-            normal_power=PREVIEW_NORMAL_POWER,
-            min_normal_z=PREVIEW_MIN_NORMAL_Z,
-            dominant_ratio=PREVIEW_DOMINANT_RATIO,
-        )
+        else:
+            texture_views = [
+                dict(
+                    name=v["name"],
+                    image=v["image"],
+                    vertices=posed_np[i],
+                    projected=np.column_stack((xy_proj_norm[i] * v["norm_extent"], posed_np[i, :, 2])),
+                    mask=face_skin_mask(
+                        v["image"].shape[:2], v["mp_landmarks"], erode_fraction=0.012, feather_fraction=0.03
+                    ),
+                    weight=PREVIEW_VIEW_WEIGHTS.get(v["name"], 1.0),
+                )
+                for i, v in enumerate(views)
+            ]
+            if progress is not None:
+                progress("texturing")
+            texture, coverage = bake(
+                self.arrays["f"],
+                uv,
+                faces,
+                size,
+                texture_views,
+                normal_power=PREVIEW_NORMAL_POWER,
+                min_normal_z=PREVIEW_MIN_NORMAL_Z,
+                dominant_ratio=PREVIEW_DOMINANT_RATIO,
+                face_regions=self.face_regions,
+            )
         if coverage["photo_fraction"] <= 0:
             raise ValueError("photo_texture_empty")
         timings["texture_ms"] = (time.perf_counter() - t) * 1000
@@ -632,6 +817,8 @@ class Flame2023LocalPreviewAdapter:
             timings["peak_vram_mb"] = torch.cuda.max_memory_allocated() / 2**20
 
         provenance = code_provenance()
+        profile_used = [v["name"] for v in views if v["name"] in ("right_profile", "left_profile")]
+        profile_skipped = {k: v for k, v in skipped.items() if k in ("right_profile", "left_profile")}
         metadata = dict(
             self.metadata,
             experimental_banner=EXPERIMENTAL_BANNER,
@@ -655,9 +842,30 @@ class Flame2023LocalPreviewAdapter:
             mapping_sha256=self.mapping_sha256,
             mapping_protocol=self.mapping.document.get("protocol_version"),
             mapping_review_status="unverified",
+            landmark_weighting_policy="phase2_experiment_e_robust_51pt",
+            landmark_weight_tiers=LANDMARK_WEIGHT_TIERS,
+            camera_model=self.active_camera_model,
+            camera_metadata=camera_meta,
+            staged_nasal_refinement=staged_report,
+            requested_texture_mode=self.effective_texture_mode_request,
+            active_texture_mode=self.active_texture_mode,
+            texture_fallback_reason=self.texture_fallback_reason,
+            segmenter=(
+                dict(SELFIE_SEGMENTER_METADATA, actual_sha256=self.segmenter.model_sha256)
+                if self.active_texture_mode == "hybrid_fullhead" and self.segmenter is not None
+                else None
+            ),
+            hair_representation=(
+                "2d_texture_projection_only_not_3d_hair_geometry"
+                if self.active_texture_mode == "hybrid_fullhead"
+                else "not_textured_neutral_gray"
+            ),
+            ear_class_note=SELFIE_SEGMENTER_METADATA["ear_class_note"],
             visibility_policy="unreviewed_template_raster_self_occlusion_only",
             source_views=[v["name"] for v in views],
             geometry_views=[v["name"] for v in views],
+            profile_views_used=profile_used,
+            profile_views_skipped=profile_skipped,
             skipped_views=skipped,
             view_validations=view_validations,
             scale=SCALE,
@@ -665,7 +873,11 @@ class Flame2023LocalPreviewAdapter:
             fit=fit_report,
             person_conditioned=True,
             shape_norm=float(params.identity.norm()),
-            nose_refinement="disabled_pending_reviewed_holdout_gain",
+            nose_refinement=(
+                "experimental_staged_nasal_preview_only"
+                if staged_report.get("applied")
+                else "disabled_pending_reviewed_holdout_gain"
+            ),
             nose_tools_disabled_reason=(
                 "Anatomik eşleme, burun ROI maskeleri ve milimetre ölçeği henüz insan onayından geçmedi."
             ),

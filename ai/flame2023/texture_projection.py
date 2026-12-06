@@ -114,6 +114,9 @@ def bake(
     normal_power=2.0,
     min_normal_z: float = 0.0,
     dominant_ratio: float | None = None,
+    face_regions: np.ndarray | None = None,
+    photometric_max_rgb_diff: float | None = None,
+    return_diagnostics: bool = False,
 ):
     if (
         isinstance(normal_power, (bool, np.bool_))
@@ -133,12 +136,22 @@ def bake(
         or not 0 < float(dominant_ratio) <= 1
     ):
         raise ValueError("dominant_ratio must be finite in (0,1]")
+    if photometric_max_rgb_diff is not None and (
+        isinstance(photometric_max_rgb_diff, (bool, np.bool_))
+        or not np.isfinite(photometric_max_rgb_diff)
+        or float(photometric_max_rgb_diff) <= 0
+    ):
+        raise ValueError("photometric_max_rgb_diff must be finite and > 0")
+    region_ids = None if face_regions is None else np.asarray(face_regions, dtype=np.int32)
+    if region_ids is not None and region_ids.shape != (len(faces),):
+        raise ValueError("face_regions length must match faces")
     # views: image, original per-view posed vertices, original projected image XY/camera Z.
     chart = np.column_stack((np.round(uv * size - 0.5, 9), np.zeros(len(uv))))
     _, ids, bary = rasterize(chart, export_faces, size, size)
     yy, xx = np.nonzero(ids >= 0)
     face_ids = ids[yy, xx]
     b = bary[yy, xx]
+    tex_region = None if region_ids is None else region_ids[face_ids]
     accum = np.zeros((len(yy), 3))
     total = np.zeros(len(yy))
     contributions = {}
@@ -146,6 +159,7 @@ def bake(
     per_view_colors = []
     view_names = []
     has_photo_mask = False
+    has_region_masks = False
     for view in views:
         image = np.asarray(view["image"], dtype=float)
         projected = np.asarray(view["projected"])
@@ -185,35 +199,67 @@ def bake(
         if min_normal_z > 0:
             good &= normal[:, 2] >= float(min_normal_z)
         mask_factor = 1.0
-        raw_mask = view.get("mask")
-        if raw_mask is not None:
+        region_masks = view.get("region_masks")
+        if region_masks is not None:
+            if tex_region is None:
+                raise ValueError("face_regions required when view provides region_masks")
             has_photo_mask = True
-            mask_arr = np.asarray(raw_mask, dtype=float)
-            if mask_arr.ndim == 2:
-                mask_arr = mask_arr[..., None]
-            mask_vals = np.clip(bilinear(mask_arr, xy)[:, 0], 0.0, 1.0)
+            has_region_masks = True
+            mask_vals = np.zeros(len(yy), dtype=float)
+            for rid, rmask in region_masks.items():
+                sel = tex_region == int(rid)
+                if not sel.any():
+                    continue
+                rmask_arr = np.asarray(rmask, dtype=float)
+                if rmask_arr.ndim == 2:
+                    rmask_arr = rmask_arr[..., None]
+                mask_vals[sel] = np.clip(bilinear(rmask_arr, xy[sel])[:, 0], 0.0, 1.0)
             good &= mask_vals > 1e-3
             mask_factor = mask_vals
+        else:
+            raw_mask = view.get("mask")
+            if raw_mask is not None:
+                has_photo_mask = True
+                mask_arr = np.asarray(raw_mask, dtype=float)
+                if mask_arr.ndim == 2:
+                    mask_arr = mask_arr[..., None]
+                mask_vals = np.clip(bilinear(mask_arr, xy)[:, 0], 0.0, 1.0)
+                good &= mask_vals > 1e-3
+                mask_factor = mask_vals
         weight = (np.maximum(normal[:, 2], 0) ** normal_power) * good * view_weight * mask_factor
         color = bilinear(image, xy)
-        if dominant_ratio is None:
-            accum += color * weight[:, None]
-            total += weight
-            contributions[view["name"]] = int(np.count_nonzero(weight))
-        else:
-            per_view_weights.append(weight.astype(np.float32))
-            per_view_colors.append(color.astype(np.float32))
-            view_names.append(view["name"])
-    if dominant_ratio is not None and per_view_weights:
+        per_view_weights.append(weight.astype(np.float64))
+        per_view_colors.append(color.astype(np.float64))
+        view_names.append(view["name"])
+    dominant_view_idx = np.full(len(yy), -1, dtype=np.int32)
+    conflict_mask = np.zeros(len(yy), dtype=bool)
+    if per_view_weights:
         w_stack = np.stack(per_view_weights, axis=0)
         c_stack = np.stack(per_view_colors, axis=0)
-        max_w = w_stack.max(axis=0)
-        keep = (max_w[None, :] > 0) & (w_stack >= float(dominant_ratio) * max_w[None, :])
-        w_stack *= keep
+        if dominant_ratio is not None:
+            max_w = w_stack.max(axis=0)
+            dom_idx = np.argmax(w_stack, axis=0)
+            keep = (max_w[None, :] > 0) & (w_stack >= float(dominant_ratio) * max_w[None, :])
+            if photometric_max_rgb_diff is not None:
+                dom_color = c_stack[dom_idx, np.arange(len(yy))]
+                rgb_diff = np.linalg.norm(c_stack - dom_color[None, :, :], axis=-1)
+                keep &= rgb_diff <= float(photometric_max_rgb_diff)
+            w_stack = w_stack * keep
         accum = (c_stack * w_stack[:, :, None]).sum(axis=0, dtype=np.float64)
         total = w_stack.sum(axis=0, dtype=np.float64)
+        sourced_tmp = total > 0
+        if sourced_tmp.any():
+            dominant_view_idx[sourced_tmp] = np.argmax(w_stack[:, sourced_tmp], axis=0).astype(np.int32)
         for vi, v_name in enumerate(view_names):
             contributions[v_name] = int(np.count_nonzero(w_stack[vi]))
+        if len(view_names) >= 2:
+            mw = np.maximum(w_stack.max(axis=0), 1e-12)
+            active = (w_stack > 0.15 * mw[None, :]) & sourced_tmp[None, :]
+            multi = active.sum(axis=0) >= 2
+            for k in np.flatnonzero(multi):
+                ac_c = c_stack[active[:, k], k]
+                if float(np.linalg.norm(ac_c.max(0) - ac_c.min(0))) > 35.0:
+                    conflict_mask[k] = True
     sourced = total > 0
     texture = np.full((size, size, 3), 128, np.uint8)
     colors = np.full((len(yy), 3), 128.0)
@@ -243,11 +289,37 @@ def bake(
         normal_weight_power=float(normal_power),
         min_normal_z=float(min_normal_z),
         dominant_view_ratio=float(dominant_ratio) if dominant_ratio is not None else None,
+        photometric_max_rgb_diff=float(photometric_max_rgb_diff) if photometric_max_rgb_diff is not None else None,
         photo_space_masking=has_photo_mask,
+        region_gated_masking=has_region_masks,
+        multi_view_conflict_texels=int(conflict_mask.sum()),
         method="triangle_charts_zbuffer_normal_weighted_texel_centers_v2",
         uv_convention="top_down_texel_centers_(i+0.5)/size",
         padding="nearest_same_chart_reserved_tile_excluded_from_coverage",
         texture_sampling="linear_no_mipmaps_chart_isolation",
         external_occlusion="not_modeled",
     )
+    if tex_region is not None:
+        region_names = (("face", 0), ("ears", 1), ("scalp", 2), ("neck", 3))
+        coverage["region_coverage"] = {
+            rname: (round(float(sourced[tex_region == rid].mean()), 4) if np.any(tex_region == rid) else 0.0)
+            for rname, rid in region_names
+        }
+        coverage["region_texel_counts"] = {
+            rname: {
+                "occupied": int(np.count_nonzero(tex_region == rid)),
+                "photo": int(np.count_nonzero(sourced & (tex_region == rid))),
+            }
+            for rname, rid in region_names
+        }
+    if return_diagnostics:
+        return texture, coverage, {
+            "yy": yy,
+            "xx": xx,
+            "sourced": sourced,
+            "tex_region": tex_region,
+            "dominant_view_idx": dominant_view_idx,
+            "conflict_mask": conflict_mask,
+            "view_names": list(view_names),
+        }
     return texture, coverage

@@ -95,6 +95,10 @@ const denseMapping = '/tmp/flame2023-private/nose-review/mapping.preview_dense.u
 const mappingPath =
   process.env.FLAME_PREVIEW_LANDMARK_MAPPING ??
   (existsSync(denseMapping) ? denseMapping : '/tmp/flame2023-private/nose-review/mapping.unverified.v1.json');
+const segmenterPath =
+  process.env.FLAME_PREVIEW_SEGMENTER_MODEL ?? '/tmp/flame2023-private/models/selfie_multiclass_256x256.tflite';
+const textureMode =
+  process.env.FLAME_PREVIEW_TEXTURE_MODE ?? (existsSync(segmenterPath) ? 'hybrid_fullhead' : 'face_only');
 
 const apiPort = await getFreePort();
 const webPort = await getFreePort();
@@ -113,6 +117,9 @@ const apiProc = spawn(
       FLAME_MODEL_PATH: modelPath,
       FACE_LANDMARKER_PATH: taskPath,
       FLAME_PREVIEW_LANDMARK_MAPPING: mappingPath,
+      FLAME_PREVIEW_TEXTURE_MODE: textureMode,
+      FLAME_PREVIEW_SEGMENTER_MODEL: segmenterPath,
+      FLAME_PREVIEW_CAMERA_MODEL: process.env.FLAME_PREVIEW_CAMERA_MODEL ?? 'weak_perspective',
       FLAME_DEVICE: process.env.FLAME_DEVICE ?? 'cpu',
       NOSE_PREVIEW_RUNTIME_ROOT: runtimeRoot,
       NOSE_PREVIEW_OUTPUTS_ROOT: outputsRoot,

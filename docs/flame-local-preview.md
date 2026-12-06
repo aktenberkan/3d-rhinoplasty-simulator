@@ -21,7 +21,9 @@ Before launching, ensure these verified local files exist outside Git:
   SHA-256: `e75a0990728ba038c7da2a420ae4396f7ddd7781366c13026066c5b24f127623`
 - MediaPipe Face Landmarker bundle: `/tmp/face_landmarker.task`  
   SHA-256: `64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff`
-- Unverified candidate surface mapping: `/tmp/flame2023-private/nose-review/mapping.unverified.v1.json`
+- Optional MediaPipe SelfieMulticlass segmenter (`hybrid_fullhead` texture mode): `/tmp/flame2023-private/models/selfie_multiclass_256x256.tflite`  
+  SHA-256: `c6748b1253a99067ef71f7e26ca71096cd449baefa8f101900ea23016507e0e0`
+- Unverified candidate surface mapping: `/tmp/flame2023-private/nose-review/mapping.preview_dense.unverified.v1.json` (auto-reproduced deterministically via `scripts/build_dense_preview_mapping.py` after FLAME checksum verification, or 13-point diagnostic baseline `/tmp/flame2023-private/nose-review/mapping.unverified.v1.json`)
 - Native ARM64 Python 3.11.18 environment: `/tmp/rhino-flame-native/bin/python`
 - Installed frontend packages: `apps/web/node_modules`
 
@@ -60,16 +62,27 @@ cd apps/web
 VITE_API_MODE=api VITE_API_BASE=http://127.0.0.1:8001 VITE_FLAME_PREVIEW=1 npm run dev -- --host 127.0.0.1 --port 5173
 ```
 
-## 4. Personal Photo Guidance & Privacy
+## 4. Preview Feature Flags & Honest Limitations
+
+- `FLAME_PREVIEW_TEXTURE_MODE` (`face_only` | `hybrid_fullhead` | `auto`):
+  - `face_only` keeps the MediaPipe face-tessellation-only mask (`ears/scalp/neck = 0`, neutral gray outside facial skin).
+  - `hybrid_fullhead` requires the verified `selfie_multiclass_256x256.tflite` binary (fails clearly if missing or SHA-256 fails), preserves the high-resolution face-tessellation mask on `face`, gates `scalp` (`hair`), `neck` (`body-skin`), and `ears` (`body-skin`/`face-skin` ROI + visibility), and strictly rejects `background`, `clothes`, and `others` (accessories).
+  - `auto` uses `hybrid_fullhead` when the valid model exists and explicitly records `texture_fallback_reason="segmenter_model_missing"` when missing (still fails on SHA-256 mismatch).
+- `FLAME_PREVIEW_CAMERA_MODEL` (`weak_perspective` default | `pinhole_fixed_f115` isolated experimental fixed portrait pinhole option).
+- `FLAME_PREVIEW_STAGED_NASAL_REFINE` (`0` default | `1` optional constrained nasal-only second-stage refinement).
+- **Important visual notes:** Painting segmented hair onto the FLAME cranial scalp mesh is a **2D texture approximation only** and does not reconstruct 3D hairstyle geometry. `SelfieMulticlass` has **no dedicated ear class**; unobserved or grazing ear/crown texels remain honest neutral gray (`128`).
+
+## 5. Personal Photo Guidance & Privacy
 
 - Upload **required**: `front` (0°), `right_45` (+45°), `left_45` (-45°).
-- Upload **optional**: `right_profile` (+90°), `left_profile` (-90°).
+- Upload **optional**: `right_profile`, `left_profile`.
+- **Profile capture tip:** True 90° right profiles frequently miss automated landmark detectors; if capturing `right_profile`, aim for a **right-oblique angle around 70–80°** with good resolution, the **same camera/lens/distance**, and a **neutral expression**.
 - Large images (up to 8192 px) are automatically resized proportionally to a max side of `1600` px while preserving exact aspect ratio (portrait, square, or landscape).
 - Duplicate photos across views, missing/multiple faces, extreme blur, under/over-exposure, or wrong yaw angles on required views return explicit Turkish guidance without guessing or swapping views.
-- Optional profiles that fail detection or angle checks are logged in `skipped_views` and skipped cleanly without failing the required triplet.
+- Optional profiles that fail detection or angle checks are logged in `skipped_views` and `profile_views_skipped` cleanly without fabricating unseen profile landmarks or failing the required triplet.
 - All processing runs locally on your Mac. No image leaves loopback. Uploaded temporary inputs and failed job directories are automatically deleted on completion/failure.
 
-## 5. Local Cleanup Command
+## 6. Local Cleanup Command
 
 List or delete successful private preview job outputs under `/tmp/flame2023-private/preview-runtime`:
 
@@ -79,7 +92,7 @@ List or delete successful private preview job outputs under `/tmp/flame2023-priv
 /tmp/rhino-flame-native/bin/python -m scripts.cleanup_flame_preview --all
 ```
 
-## 6. Measured Apple M4 CPU E2E Reference (Unverified)
+## 7. Measured Apple M4 CPU E2E Reference (Unverified)
 
 Measured via `apps/web/scripts/flame-qa/check-preview-e2e.mjs` on consented development subject `subject_e50f9ace999f` (`front`, `right_45`, `left_45`, `right_profile`, `FLAME_DEVICE=cpu`):
 - `upload_to_ready_ms`: `8364 ms`

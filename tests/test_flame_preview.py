@@ -476,9 +476,159 @@ def test_preview_mapping_resolution_and_landmark_weights(tmp_path, monkeypatch):
     cfg = preview_fit_config()
     assert cfg.shape_prior == pytest.approx(3e-4)
     assert cfg.expression_prior == pytest.approx(3e-3)
-    vis = torch.ones((2, 4), dtype=torch.float32)
-    weighted = apply_preview_landmark_weights(vis, ["nasion", "gonion_left", "jaw_mid_right", "chin"])
-    np.testing.assert_allclose(weighted.numpy(), [[1.0, 0.4, 0.4, 1.0], [1.0, 0.4, 0.4, 1.0]])
+    vis = torch.ones((2, 6), dtype=torch.float32)
+    weighted = apply_preview_landmark_weights(
+        vis,
+        ["nasion", "gonion_left", "jaw_mid_right", "brow_mid_left", "temple_right", "chin"],
+    )
+    np.testing.assert_allclose(
+        weighted.numpy(),
+        [[1.0, 0.25, 0.25, 0.5, 0.7, 1.0], [1.0, 0.25, 0.25, 0.5, 0.7, 1.0]],
+    )
+
+
+def test_segmenter_missing_and_checksum_failure_handling(tmp_path, monkeypatch):
+    from ai.flame2023.asset_loader import load_asset
+    from ai.flame2023.preview_segmentation import VerifiedSelfieMulticlassSegmenter
+
+    missing_seg = tmp_path / "missing_segmenter.tflite"
+    with pytest.raises(FileNotFoundError, match="segmenter_model_missing"):
+        VerifiedSelfieMulticlassSegmenter(missing_seg)
+
+    corrupt_seg = tmp_path / "corrupt_segmenter.tflite"
+    corrupt_seg.write_bytes(b"corrupted-bytes")
+    with pytest.raises(ValueError, match="segmenter_checksum_mismatch"):
+        VerifiedSelfieMulticlassSegmenter(corrupt_seg)
+
+    model_path = Path(os.getenv("FLAME_MODEL_PATH", Path.home() / "Models/FLAME2023/flame2023_Open.pkl"))
+    task_path = Path(os.getenv("FACE_LANDMARKER_PATH", "/tmp/face_landmarker.task"))
+    mapping_path = Path("/tmp/flame2023-private/nose-review/mapping.unverified.v1.json")
+    if not (model_path.is_file() and task_path.is_file() and mapping_path.is_file()):
+        pytest.skip("private local FLAME preview assets missing")
+    load_asset(model_path)
+    monkeypatch.setenv("FLAME_ENABLE_LOCAL_UNVERIFIED_PREVIEW", "1")
+    monkeypatch.setenv("FLAME_MODEL_PATH", str(model_path))
+    monkeypatch.setenv("FACE_LANDMARKER_PATH", str(task_path))
+    monkeypatch.setenv("FLAME_PREVIEW_LANDMARK_MAPPING", str(mapping_path))
+
+    # Strict hybrid_fullhead fails clearly on missing or corrupted segmenter model.
+    adapter_missing = Flame2023LocalPreviewAdapter(
+        allow_unverified=True, texture_mode="hybrid_fullhead", segmenter_model_path=missing_seg
+    )
+    with pytest.raises(AdapterUnavailable, match="segmenter_model_missing"):
+        adapter_missing._initialize()
+
+    adapter_corrupt = Flame2023LocalPreviewAdapter(
+        allow_unverified=True, texture_mode="hybrid_fullhead", segmenter_model_path=corrupt_seg
+    )
+    with pytest.raises(AdapterUnavailable, match="segmenter_checksum_mismatch"):
+        adapter_corrupt._initialize()
+
+    # Auto mode explicitly falls back to face_only when missing, but still rejects corrupted checksum.
+    adapter_auto_missing = Flame2023LocalPreviewAdapter(
+        allow_unverified=True, texture_mode="auto", segmenter_model_path=missing_seg
+    )
+    adapter_auto_missing._initialize()
+    try:
+        assert adapter_auto_missing.active_texture_mode == "face_only"
+        assert adapter_auto_missing.texture_fallback_reason == "segmenter_model_missing"
+    finally:
+        adapter_auto_missing.close()
+
+    adapter_auto_corrupt = Flame2023LocalPreviewAdapter(
+        allow_unverified=True, texture_mode="auto", segmenter_model_path=corrupt_seg
+    )
+    with pytest.raises(AdapterUnavailable, match="segmenter_checksum_mismatch"):
+        adapter_auto_corrupt._initialize()
+
+
+def test_experimental_flags_cannot_relax_production_compose_ai(photos, tmp_path, monkeypatch):
+    monkeypatch.setenv("FLAME_ENABLE_LOCAL_UNVERIFIED_PREVIEW", "1")
+    monkeypatch.setenv("FLAME_PREVIEW_TEXTURE_MODE", "hybrid_fullhead")
+    monkeypatch.setenv("FLAME_PREVIEW_CAMERA_MODEL", "pinhole_fixed_f115")
+    monkeypatch.setenv("FLAME_PREVIEW_STAGED_NASAL_REFINE", "1")
+    monkeypatch.setenv("FLAME_MODEL_PATH", str(tmp_path / "nonexistent_flame.pkl"))
+    monkeypatch.setenv("FLAME_LANDMARK_MAPPING", str(tmp_path / "nonexistent_reviewed.json"))
+    app = create_app(
+        adapter=compose_ai.LazyFlame2023OpenAdapter(),
+        runtime_root=tmp_path / "inputs",
+        outputs_root=tmp_path / "outputs",
+    )
+    with TestClient(app) as client:
+        health = client.get("/health").json()
+        assert "experimental_preview" not in health
+        resp = post(client, photos)
+        assert resp.status_code == 202
+        job_id = resp.json()["job_id"]
+        job = client.get(f"/api/v1/jobs/{job_id}").json()
+        assert job["status"] == "failed"
+        assert job["error"]["code"] == "adapter_unavailable"
+        assert client.get(f"/api/v1/jobs/{job_id}/result").status_code == 409
+
+
+def test_hybrid_fullhead_preview_adapter_metadata_and_neutral_gray_fallback(tmp_path, monkeypatch):
+    model_path = Path(os.getenv("FLAME_MODEL_PATH", Path.home() / "Models/FLAME2023/flame2023_Open.pkl"))
+    task_path = Path(os.getenv("FACE_LANDMARKER_PATH", "/tmp/face_landmarker.task"))
+    seg_path = Path(
+        os.getenv(
+            "FLAME_PREVIEW_SEGMENTER_MODEL",
+            "/tmp/flame2023-private/models/selfie_multiclass_256x256.tflite",
+        )
+    )
+    manifest_path = Path("/tmp/flame2023-private/manifest.json")
+    if not (model_path.is_file() and task_path.is_file() and seg_path.is_file() and manifest_path.is_file()):
+        pytest.skip("private local FLAME preview + segmenter assets missing")
+    manifest = json.loads(manifest_path.read_text())
+    archive_path = Path(manifest["archive_path"])
+    if not archive_path.is_file():
+        pytest.skip("London dataset archive missing")
+
+    monkeypatch.setenv("FLAME_ENABLE_LOCAL_UNVERIFIED_PREVIEW", "1")
+    monkeypatch.setenv("FLAME_MODEL_PATH", str(model_path))
+    monkeypatch.setenv("FACE_LANDMARKER_PATH", str(task_path))
+    monkeypatch.setenv("FLAME_DEVICE", "cpu")
+    monkeypatch.setenv("FLAME_FIT_CONFIG", json.dumps({"alignment_steps": 20, "shape_steps": 40}))
+
+    rows = {
+        r["view"]: r
+        for r in manifest["files"]
+        if r["split"] == "development" and r["subject_id"] == "subject_e50f9ace999f"
+    }
+    in_dir = tmp_path / "in_photos"
+    in_dir.mkdir()
+    with zipfile.ZipFile(archive_path) as zf:
+        for role in ("front", "right_45", "left_45"):
+            (in_dir / f"{role}.jpg").write_bytes(zf.read(rows[role]["zip_member"]))
+
+    out_dir = tmp_path / "out_hybrid"
+    adapter = Flame2023LocalPreviewAdapter(
+        allow_unverified=True,
+        texture_mode="hybrid_fullhead",
+        segmenter_model_path=seg_path,
+    )
+    try:
+        adapter.reconstruct_subject(
+            str(in_dir / "front.jpg"),
+            str(in_dir / "right_45.jpg"),
+            str(in_dir / "left_45.jpg"),
+            output_dir=out_dir,
+        )
+    finally:
+        adapter.close()
+
+    meta = json.loads((out_dir / "reconstruction_metadata.json").read_text())
+    assert meta["production_allowed"] is False
+    assert meta["review_status"] == "unverified"
+    assert meta["scale"]["mm_to_world"] is None
+    assert meta["active_texture_mode"] == "hybrid_fullhead"
+    assert meta["requested_texture_mode"] == "hybrid_fullhead"
+    assert meta["landmark_weighting_policy"] == "phase2_experiment_e_robust_51pt"
+    assert meta["hair_representation"] == "2d_texture_projection_only_not_3d_hair_geometry"
+    assert "no dedicated ear class" in meta["ear_class_note"]
+    assert meta["segmenter"]["license"] == "Apache-2.0"
+    assert meta["texture"]["fallback"] == "neutral_gray_unobserved"
+    assert meta["texture"]["region_coverage"]["scalp"] > 0.0
+    assert meta["profile_views_used"] == []
 
 
 def test_estimate_preview_visibility_retains_profile_nasal_ridge_and_hides_far_side():
