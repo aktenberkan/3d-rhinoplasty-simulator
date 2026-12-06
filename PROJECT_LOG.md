@@ -45,6 +45,40 @@
 - (Team Lead) Map `ViewValidationError` to a user-facing input error code? (AI-10; concrete proposal in `ai/HANDOFF.md` §1)
 - (Team) Switch the base shape from FaceVerse to FLAME (Pixel3DMM tracking)? Needs topology change for nose regions/masks (Person 1), texture baking on FLAME, and FLAME 2023 Open (CC-BY) instead of the NC FLAME 2023 used in the trial.
 
+## 2026-12-06 — Nose tool ranges widened (contract) + heat map and preview boost
+
+**Change:** Contract ranges widened in `shared/contracts/changes.schema.json`, `geometry/deform.py` LIMITS, `apps/web/src/three/deform.ts` LIMITS and `studio/tools.ts`: hump −6..4 (was −4..2), projection −5..6 (−4..4), rotation −25..15 (−15..15), tip width −6..2 (−3..1), alar −8..4 (−4..2), bridge −4..4 (−2..2). Studio: heat-map button (flame icon; yellow → red up to 2 mm of displacement) and a preview boost segment (Gerçek / Vurgu ×2 / ×3) that only scales the on-screen edit; export and labels keep real mm.
+**Logic:** User: edits too weak to see. Measured: width tools move ≤1 mm per side at the old limits. New limits picked by a Python sweep on 8 FLAME jobs: hump −6 and projection −5 pass on all; −7/−6 fail on some; rotation +10 passes, +15 already failed (left at 15, web scales the whole edit down); −20 passes. Widths attenuate a little at the new extremes (tip −6 → 0.72–0.78), which the guard already reports.
+**Verification:** pytest 218 passed / 1 skipped; parity (failures []), parity:b 163/163, check:head 10/10, check:soft-tissue, check:bonus-tools, tsc and vite build all pass. Browser check in progress at the time of the push.
+**Debt:** the contract change affects every consumer of changes.schema.json; teammates must pull it. Docs that quote the old ranges were not updated.
+
+## 2026-12-06 — Studio: region tint no longer hides the edit
+
+**Change:** `StudioPage.tsx` shows the focused tool's teal tint only until the shape changes (`tintOn` drops on every `afterPositions` change, comes back when another tool is focused).
+**Logic:** User report "only the blue shadow changes, the model doesn't". Measured on the user's job 067b48d9 (tip +0.8, alar +1.1, bridge +2 mm): the deformation is applied with no attenuation, but it moves 38 vertices by at most 1.0 mm (width is split per side). The unlit 45 % tint flattened the shading over exactly those vertices, so a 1 mm change was invisible and only the tint seemed to move. Lower opacity was rejected: any unlit overlay hides shading.
+**Verification:** tsc and vite build pass. Not re-checked in the browser (the page reset to the upload step).
+**Debt:** width tools are small by contract (±2 mm total), so they stay subtle on a full-head front view; zoom on the nose to judge them.
+
+## 2026-12-06 — Studio: all 12 sliders now change the model; no silent reset; 6-view sheet
+
+**Change**
+- `apps/web/src/three/bonusTools.ts` (new): the six bonus tools (radix, length, columella, nostril flare, deviation fix, supratip) are real preview deformations built from the contract's own nose masks (split by height along the nose; face midline from the head's mean x). Triangle guard (edge 0.25–4×, no flips) with bisection.
+- `useEditedModel.ts`: an `UnsafeDeformation` no longer drops the whole edit (the "after" model used to snap back to the original): the six core values are scaled by the largest fraction the mesh guard accepts (bisection) and the panel says "tüm değişiklik: %X uygulandı" (`DeformNotes.tsx`). Bonus fields are added on top, then soft tissue.
+- `HeadViewer.tsx`: zoom pressed during a camera-preset animation kept the half-way direction (e.g. "Sol Profil −90°" ended at ~60°); it now keeps the preset's end direction.
+- Compare page: "6 Görünümlü Pafta" works (six small before/after canvases); applied-change lists (sidebar + summary) include bonus tools. Bonus-tab note updated.
+- `scripts/bonus-tools/check.ts` + `npm run check:bonus-tools`.
+
+**Logic**
+- User report: "after a point the settings do not show on the model". Causes found: (1) the six bonus sliders never deformed anything (UI-only); (2) any value combination the triangle guard rejects (measured on a FLAME 125 model: tip rotation +15° alone, 135/729 extreme combos) replaced the whole "after" mesh with the original; (3) small changes on a full-head view are hard to see.
+- Scaling the whole request keeps the direction of every edit and stays within the same safety guard as the contract; the contract code (`deform.ts`/`deform.py`) is unchanged, so parity holds. Bonus tools stay out of `changes.schema.json`.
+
+**Verification**
+- `tsc` clean; `npm run build` OK; `check:bonus-tools`, `check:soft-tissue`, `check:head` (10/10), `parity:b` (163/163), `parity` (0 failures, venv Python) passed.
+- Browser (subject 125, real API job): all six core tools at their limits and all six bonus tools at their limits change the after model (profile + 45° zoom checked), clay/wireframe/bottom views clean, camera presets, zoom, centre, undo after a real drag, reset, undo-of-reset, compare side-by-side/curtain/6-view sheet, export dialog opens. Download buttons not clicked (files). The "+15°" case did not trigger the guard on this particular model, so the scaled-fallback note was not seen in the browser (logic covered by code review + Python sweep only).
+
+**Debt**
+- "Fotoğrafla Doğrula" still disabled (photos live in UploadPage state, Codex's area). OBJ export buttons disabled (GLB satisfies the requirement). Zoom centres on the head, not the nose.
+
 ## 2026-12-06 — Development servers restarted for user testing
 
 **Change:** On explicit user request, restarted this worktree's API, Pixel3DMM worker and Vite; preserved process environments and `outputs/dev-api` storage. API PID 407336, Vite PID 407337; `RHINO_PROFILE_REFINEMENT=1` explicitly set.
@@ -72,7 +106,7 @@
 - The photo-side ratio is also less reliable than the previous entry assumed: on 125's left profile the segmentation edge was missing in a strict re-run, and the photo extremes depend on the row seed from the lenient `align`. So the 0.061 → 0.033 gain is not trusted.
 
 **Verification**
-- ruff/pytest not re-run for this default change only (the code paths are unchanged; the test passes alpha explicitly). API server restarted with the new default.
+- ruff/pytest not re-run for this default change only (the code paths are unchanged; the test passes alpha explicitly). The server I restarted was then replaced at 05:21 by the Codex restart (see that entry); its jobs report `nose_projection_calibration: off`, so the new default is active.
 
 **Debt**
 - AI-28 reworded: side-view nose shape (tip rotation / nasion depth) is wrong; no validated fix yet.

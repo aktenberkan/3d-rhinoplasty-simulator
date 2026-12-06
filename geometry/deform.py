@@ -8,12 +8,12 @@ import numpy as np
 from geometry.nose_regions import RegionMasks, mesh_arrays, mesh_identity
 
 LIMITS = {
-    "dorsal_hump_mm": (-4, 2),
-    "tip_projection_mm": (-4, 4),
-    "tip_rotation_deg": (-15, 15),
-    "tip_width_mm": (-3, 1),
-    "alar_width_mm": (-4, 2),
-    "bridge_width_mm": (-2, 2),
+    "dorsal_hump_mm": (-6, 4),
+    "tip_projection_mm": (-5, 6),
+    "tip_rotation_deg": (-25, 15),
+    "tip_width_mm": (-6, 2),
+    "alar_width_mm": (-8, 4),
+    "bridge_width_mm": (-4, 4),
 }
 
 

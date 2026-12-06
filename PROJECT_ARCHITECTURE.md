@@ -21,6 +21,7 @@ ai/                         Person 3 — reconstruction pipeline (runs in ~/work
   pixel3dmm_worker.py       runs IN the Pixel3DMM venv: crop, face parsing, normal/UV nets, tracker kept loaded; JSON lines over stdin/stdout
   flame_reconstruct.py      EXPERIMENTAL FLAME pipeline: checks -> tracking -> skin-only photo texture -> GLB/masks -> hair shell (hair.glb)
   hair_shell.py             hair as a separate mesh: FLAME scalp patch fitted to head+hair outlines, hair-pixel texture, alpha hairline
+  nose_prior.py             learned three-view nose-depth prior (5 depth bases, ridge on the fit's own nose profile); model numbers in ai/nose_prior.json; trained by scripts/train_nose_prior.py
   nose_projection.py        side-view nose calibration: 90° projection ratio + tip_projection_mm bisection towards the photo average (RHINO_NOSE_PROJ_ALPHA, default 0 = off)
   detail_fit.py             REJECTED experiment (not wired): per-vertex refine to Pixel3DMM normal maps; worsened held-out nose gap, kept for reference
   landmarks.py              MediaPipe Face Landmarker wrapper (478 points + yaw); profile_box from face-skin segmentation
@@ -28,7 +29,7 @@ ai/                         Person 3 — reconstruction pipeline (runs in ~/work
   quality.py                CPU turntable renders for QA
   env_check.py              CUDA/sm_120/matmul check
   inspect_faceverse_model.py  dump of faceverse_v4_2.npy structure
-apps/web/                   Person 2 — React/Three.js studio; src/three/softTissue.ts = optional skin follow-through around nose edits (check: npm run check:soft-tissue)
+apps/web/                   Person 2 — React/Three.js studio; src/three/softTissue.ts = optional skin follow-through around nose edits (check: npm run check:soft-tissue); src/three/bonusTools.ts = the six bonus tools as preview deformations on the contract masks (check: npm run check:bonus-tools)
 services/api/               Person 1 — FastAPI app, job queue, adapter seam (adapter.py), result validator (results.py; optional hair_glb artifact); form field hair_mesh; compose_ai starts the Pixel3DMM worker when RHINO_PIPELINE=flame
 geometry/                   Person 1 — RegionMasks binding (nose_regions.py), deformation (deform.py), GLB loader/export (export.py)
 shared/contracts/           model.schema.json, changes.schema.json
@@ -38,6 +39,7 @@ scripts/verify_ai_output.py  26 integration checks on a real adapter output dir 
 scripts/texture_mask_comparison.py  QA: no mask vs landmark hull vs hull+segmentation on the same fits
 scripts/eval_geometry_fit.py  held-out face/nose metrics on a multi-view set: leave-one-45-out landmark NME, unseen-profile line gap
 scripts/eval_flame.py     FLAME held-out profile gap (whole line + nose band) and tracking time on the London set
+scripts/train_nose_prior.py  London nose prior: extract (teacher fits to real profiles), subject-disjoint K-fold CV, fit -> ai/nose_prior.json; private outputs in outputs/nose-prior/
 scripts/eval_profile_batch.py  locked 8 development / 12 test subject protocol, left-profile fit/right-profile control, private overlays + JSON
 tests/test_ai_profile_refinement.py  synthetic depth recovery, unchanged width/support, geometry safety, missing-profile fallbacks
 scripts/eval_head_fit.py  held-out head/hair outline (IoU, chamfer) on an unseen profile: bald base vs head fit

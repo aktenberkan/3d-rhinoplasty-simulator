@@ -158,6 +158,12 @@
   color: var(--primary-dark);
 }
 
+.hud-icon-btn.active {
+  background: #fff1e6;
+  border-color: #e8590c;
+  color: #c2410c;
+}
+
 .hud-bottom-hint {
   position: absolute;
   bottom: 12px;

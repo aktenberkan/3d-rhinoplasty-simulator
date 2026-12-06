@@ -131,7 +131,7 @@ export function UploadPage() {
   const [slots, setSlots] = useState<Slots>({});
   const [lastUpdated, setLastUpdated] = useState<SlotKey | null>(null);
   const [consent, setConsent] = useState(false);
-  const [hairMesh, setHairMesh] = useState(true);
+
   const [banner, setBanner] = useState<Banner>(null);
   const [dragOver, setDragOver] = useState(false);
   const input = useRef<HTMLInputElement>(null);
@@ -267,7 +267,7 @@ export function UploadPage() {
     ) as unknown as ReconstructionFiles;
     setBanner(null);
     startTimer();
-    void job.start(files, consent, hairMesh);
+    void job.start(files, consent, false);
   };
 
   // ---- Mock-only demo helpers (from the design's demo buttons) ----
@@ -496,12 +496,9 @@ export function UploadPage() {
             />
           </div>
 
-          <label className="consent-label">
-            <input type="checkbox" checked={hairMesh} disabled={busy} onChange={(e) => setHairMesh(e.target.checked)} />
-            <span>
-              Saçı ayrı 3D model olarak üret (deneysel, ~12 sn). Kapalıysa model kel gelir, kafanın üstü ten rengidir.
-            </span>
-          </label>
+          <p className="consent-label">
+            Saç dokusu kafa yüzeyine uygulanır. Ayrı saç modeli bu denemede kapalıdır.
+          </p>
 
           <label className="consent-label">
             <input type="checkbox" checked={consent} disabled={busy} onChange={(e) => setConsent(e.target.checked)} />

@@ -114,38 +114,38 @@
       "properties": {
         "dorsal_hump_mm": {
           "type": "number",
-          "minimum": -4,
-          "maximum": 2,
+          "minimum": -6,
+          "maximum": 4,
           "default": 0
         },
         "tip_projection_mm": {
           "type": "number",
-          "minimum": -4,
-          "maximum": 4,
+          "minimum": -5,
+          "maximum": 6,
           "default": 0
         },
         "tip_rotation_deg": {
           "type": "number",
-          "minimum": -15,
+          "minimum": -25,
           "maximum": 15,
           "default": 0
         },
         "tip_width_mm": {
           "type": "number",
-          "minimum": -3,
-          "maximum": 1,
+          "minimum": -6,
+          "maximum": 2,
           "default": 0
         },
         "alar_width_mm": {
           "type": "number",
-          "minimum": -4,
-          "maximum": 2,
+          "minimum": -8,
+          "maximum": 4,
           "default": 0
         },
         "bridge_width_mm": {
           "type": "number",
-          "minimum": -2,
-          "maximum": 2,
+          "minimum": -4,
+          "maximum": 4,
           "default": 0
         }
       }

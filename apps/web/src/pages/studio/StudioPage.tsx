@@ -1,5 +1,5 @@
-import { ArrowRight, Circle, Columns2, Crosshair, FileOutput, FlaskConical, Grid3x3, Minus, Move, Palette, Plus, RefreshCw, Ruler, Search, Square, Video, WandSparkles } from 'lucide-react';
-import { useMemo, useRef, useState } from 'react';
+import { ArrowRight, Circle, Flame, Columns2, Crosshair, FileOutput, FlaskConical, Grid3x3, Minus, Move, Palette, Plus, RefreshCw, Ruler, Search, Square, Video, WandSparkles } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { CORE_KEYS, type CoreKey, type ToolKey } from '../../studio/tools';
 import { Topbar } from '../../components/Topbar';
 import { useSimulation } from '../../state/simulationStore';
@@ -10,6 +10,9 @@ import { ViewerErrorBoundary, ViewerOverlay } from '../../components/ViewerStatu
 import { ExportModal } from './ExportModal';
 import { ToolPanel } from './ToolPanel';
 import '../../styles/studio.css';
+
+/** Displacement shown as full red in the heat map. */
+const HEAT_FULL_MM = 2;
 
 export function StudioPage({ edit }: { edit: EditedModel }) {
   const { setStep } = useSimulation();
@@ -24,9 +27,19 @@ export function StudioPage({ edit }: { edit: EditedModel }) {
 
   const { model, source, isDemo, localLabel, bridge, afterPositions, deformError, safetyReport } = edit;
   // Region of the focused core tool, tinted on the model (bonus tools have no mesh region).
+  // The tint is unlit and flattens the shading, so it hides a 1 mm change: show it when a tool is
+  // focused, drop it as soon as the shape changes so the edit itself is visible.
+  const [tintOn, setTintOn] = useState(false);
+  const [heat, setHeat] = useState(false);
+  const [boost, setBoost] = useState(1);
+  useEffect(() => setTintOn(false), [afterPositions]);
+  useEffect(() => setTintOn(true), [activeTool]);
   const highlight = useMemo(
-    () => (activeTool && (CORE_KEYS as readonly ToolKey[]).includes(activeTool) ? bridge.regionWeights(activeTool as CoreKey) : null),
-    [activeTool, bridge],
+    () =>
+      tintOn && activeTool && (CORE_KEYS as readonly ToolKey[]).includes(activeTool)
+        ? bridge.regionWeights(activeTool as CoreKey)
+        : null,
+    [tintOn, activeTool, bridge],
   );
 
   const goCamera = (key: CameraKey, announce: boolean) => {
@@ -98,7 +111,9 @@ export function StudioPage({ edit }: { edit: EditedModel }) {
                 shading={shading}
                 camera={camera}
                 zoom={zoom}
-                highlight={highlight}
+                highlight={heat ? null : highlight}
+                heatFull={heat && bridge.mmToWorld ? HEAT_FULL_MM * bridge.mmToWorld : null}
+                boost={boost}
               />
               )}
             </ViewerErrorBoundary>
@@ -133,6 +148,22 @@ export function StudioPage({ edit }: { edit: EditedModel }) {
                     </button>
                   ))}
                 </div>
+              <div className="view-mode-seg hud-seg" title="Önizleme vurgusu: değişikliği ekranda 2-3 kat büyütür. Yalnız görüntü; ölçüler ve dışa aktarım gerçek mm ile.">
+                {[1, 2, 3].map((k) => (
+                  <button key={k} className={'view-mode-btn' + (boost === k ? ' active' : '')} onClick={() => setBoost(k)}>
+                    {k === 1 ? 'Gerçek' : `Vurgu ×${k}`}
+                  </button>
+                ))}
+              </div>
+              <button
+                className={'hud-icon-btn' + (heat ? ' active' : '')}
+                title={`Fark haritası: değişen bölge sarı → kırmızı (${HEAT_FULL_MM} mm ve üstü)`}
+                aria-pressed={heat}
+                disabled={!bridge.mmToWorld}
+                onClick={() => setHeat((h) => !h)}
+              >
+                <Flame aria-hidden />
+              </button>
               <button className="hud-icon-btn" title="Yakınlaştır" onClick={() => doZoom(0.85)}>
                 <Plus aria-hidden />
               </button>

@@ -12,6 +12,7 @@
     "parity:real": "node scripts/deform-parity/run.mjs --real",
     "test:browser": "node scripts/browser-qa/run.mjs",
     "parity:b": "node scripts/deform-parity-b/run.mjs",
+    "check:bonus-tools": "node --import ./scripts/head-checks/resolve-ts.mjs --experimental-strip-types --no-warnings scripts/bonus-tools/check.ts",
     "check:soft-tissue": "node --import ./scripts/head-checks/resolve-ts.mjs --experimental-strip-types --no-warnings scripts/soft-tissue/check.ts",
     "check:head": "node --import ./scripts/head-checks/resolve-ts.mjs --experimental-strip-types --no-warnings scripts/head-checks/check.ts"
   },

@@ -69,6 +69,10 @@ interface ViewerProps {
   onBaseline?(mesh: BaselineMesh): void;
   /** Per-vertex weight (0..1) of the selected tool's region, tinted on the "after" mesh; null = none. */
   highlight?: Float32Array | null;
+  /** Colour the "after" mesh by how far each vertex moved; value = model units for full red, null = off. */
+  heatFull?: number | null;
+  /** Preview-only exaggeration of the edit (after = base + boost·Δ); 1 = true size. Never exported. */
+  boost?: number;
 }
 
 const HIGHLIGHT = new Color('#168F91');
@@ -176,6 +180,38 @@ function RegionTint({ geometry, weights }: { geometry: BufferGeometry; weights: 
   return <mesh geometry={tint} material={material} renderOrder={2} frustumCulled={false} />;
 }
 
+/** Displacement heat map: transparent where unchanged, yellow → red up to `full` model units. */
+function DiffHeat({ geometry, baseline, full }: { geometry: BufferGeometry; baseline: Float32Array; full: number }) {
+  const position = geometry.attributes.position;
+  const heat = useMemo(() => {
+    const g = new BufferGeometry();
+    g.setAttribute('position', position);
+    g.setIndex(geometry.index);
+    g.setAttribute('color', new BufferAttribute(new Float32Array((baseline.length / 3) * 4), 4));
+    return g;
+  }, [geometry, position, baseline]);
+  useLayoutEffect(() => {
+    const p = position.array as Float32Array;
+    const c = heat.attributes.color.array as Float32Array;
+    for (let i = 0; i < baseline.length / 3; i++) {
+      const dx = p[i * 3] - baseline[i * 3], dy = p[i * 3 + 1] - baseline[i * 3 + 1], dz = p[i * 3 + 2] - baseline[i * 3 + 2];
+      const t = Math.min(1, Math.sqrt(dx * dx + dy * dy + dz * dz) / full);
+      c[i * 4] = 1;
+      c[i * 4 + 1] = 0.85 * (1 - t);
+      c[i * 4 + 2] = 0.1;
+      c[i * 4 + 3] = t < 0.02 ? 0 : 0.25 + 0.6 * t;
+    }
+    heat.attributes.color.needsUpdate = true;
+  });
+  const material = useMemo(
+    () => new MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }),
+    [],
+  );
+  useEffect(() => () => heat.dispose(), [heat]);
+  useEffect(() => () => material.dispose(), [material]);
+  return <mesh geometry={heat} material={material} renderOrder={3} frustumCulled={false} />;
+}
+
 /** Skin look for texture mode: the file's maps on a physical material with a soft sheen, no clearcoat. */
 function useSkinMaterial(source: Material | Material[]) {
   const skin = useMemo(() => {
@@ -227,9 +263,11 @@ function StudioLights() {
   );
 }
 
-function HeadPair({ data, afterPositions, shading, onBaseline, splitRefs, highlight }: {
+function HeadPair({ data, afterPositions: edited, shading, onBaseline, splitRefs, highlight, heatFull, boost }: {
   data: HeadMeshData;
   afterPositions: Float32Array | null;
+  heatFull: number | null;
+  boost: number;
   shading: Shading;
   highlight: Float32Array | null;
   onBaseline?(mesh: BaselineMesh): void;
@@ -240,6 +278,12 @@ function HeadPair({ data, afterPositions, shading, onBaseline, splitRefs, highli
     () => Float32Array.from(data.geometry.attributes.position.array as ArrayLike<number>),
     [data.geometry],
   );
+  const afterPositions = useMemo(() => {
+    if (!edited || boost === 1) return edited;
+    const out = new Float32Array(edited.length);
+    for (let i = 0; i < out.length; i++) out[i] = baseline[i] + boost * (edited[i] - baseline[i]);
+    return out;
+  }, [edited, boost, baseline]);
   // Independent copy for "after"; the loaded geometry stays the untouched "before".
   const afterGeometry = useMemo(() => data.geometry.clone(), [data.geometry]);
   useEffect(() => () => afterGeometry.dispose(), [afterGeometry]);
@@ -302,6 +346,7 @@ function HeadPair({ data, afterPositions, shading, onBaseline, splitRefs, highli
       <mesh ref={splitRefs.after} geometry={afterGeometry} material={material}>
         {edges && <FatWire positions={afterPositions ?? baseline} version={afterPositions} edges={edges} />}
         {highlight && highlight.length === baseline.length / 3 && <RegionTint geometry={afterGeometry} weights={highlight} />}
+        {heatFull && afterPositions && <DiffHeat geometry={afterGeometry} baseline={baseline} full={heatFull * boost} />}
         {hair && <mesh geometry={hair.geometry} material={hair.material} />}
       </mesh>
     </group>
@@ -313,7 +358,14 @@ function HeadPair({ data, afterPositions, shading, onBaseline, splitRefs, highli
  * With pan enabled the orbit target can move off the origin: presets bring it back to the
  * centre, zoom keeps it and only changes the distance to it.
  */
-function CameraRig({ camera: camReq, zoom }: { camera: Request<CameraKey>; zoom: Request<number> }) {
+/** Orbit target for a camera distance: the head centre when far, sliding to the nose tip when close. */
+function focusFor(distance: number, focus: Vector3 | null): Vector3 {
+  if (!focus) return ORIGIN.clone();
+  const k = Math.min(1, Math.max(0, (DEFAULT_DISTANCE - distance) / (DEFAULT_DISTANCE - MIN_DISTANCE)));
+  return focus.clone().multiplyScalar(k);
+}
+
+function CameraRig({ camera: camReq, zoom, focus = null }: { camera: Request<CameraKey>; zoom: Request<number>; focus?: Vector3 | null }) {
   const camera = useThree((s) => s.camera) as PerspectiveCamera;
   const controls = useThree((s) => s.controls) as unknown as { target: Vector3; update(): void } | null;
   const anim = useRef<{ from: Spherical; to: Spherical; fromTarget: Vector3; toTarget: Vector3; start: number } | null>(null);
@@ -338,7 +390,7 @@ function CameraRig({ camera: camReq, zoom }: { camera: Request<CameraKey>; zoom:
   useEffect(() => {
     const preset = PRESET_BY_KEY[camReq.value];
     const distance = camera.position.distanceTo(target()) || DEFAULT_DISTANCE;
-    startTo(new Vector3(...preset.position), distance, ORIGIN);
+    startTo(new Vector3(...preset.position), distance, focusFor(distance, focus));
     presetJustStarted.current = true;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [camReq.nonce]);
@@ -351,9 +403,12 @@ function CameraRig({ camera: camReq, zoom }: { camera: Request<CameraKey>; zoom:
       a.to.radius = DEFAULT_DISTANCE;
       return;
     }
-    const offset = camera.position.clone().sub(target());
-    const d = zoom.value === 0 ? DEFAULT_DISTANCE : offset.length() * zoom.value;
-    startTo(offset, Math.min(MAX_DISTANCE, Math.max(MIN_DISTANCE, d)), zoom.value === 0 ? ORIGIN : target());
+    // Zoom during a running preset/zoom animation keeps that animation's end direction
+    // (otherwise the camera stops half-way between two views).
+    const offset = a ? new Vector3().setFromSpherical(a.to) : camera.position.clone().sub(target());
+    const d = Math.min(MAX_DISTANCE, Math.max(MIN_DISTANCE, zoom.value === 0 ? DEFAULT_DISTANCE : offset.length() * zoom.value));
+    // Zooming in slides the orbit target towards the nose tip, zooming out back to the head centre.
+    startTo(offset, d, zoom.value === 0 ? ORIGIN : focusFor(d, focus));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [zoom.nonce]);
 
@@ -445,9 +500,17 @@ function LayoutRenderer({ layout, curtain, before, after }: {
   return null;
 }
 
-export function HeadViewer({ model, afterPositions, layout, curtain = 0.5, shading, camera, zoom, onBaseline, highlight = null }: ViewerProps) {
+export function HeadViewer({ model, afterPositions, layout, curtain = 0.5, shading, camera, zoom, onBaseline, highlight = null, heatFull = null, boost = 1 }: ViewerProps) {
   const before = useRef<Mesh>(null);
   const after = useRef<Mesh>(null);
+  // Nose tip (most forward vertex) in the normalised view space: the zoom focus.
+  const { scale, offset } = useNormalisation(model.geometry);
+  const focus = useMemo(() => {
+    const p = model.geometry.attributes.position;
+    let best = 0;
+    for (let i = 1; i < p.count; i++) if (p.getZ(i) > p.getZ(best)) best = i;
+    return new Vector3(p.getX(best), p.getY(best), p.getZ(best)).multiplyScalar(scale).add(offset);
+  }, [model.geometry, scale, offset]);
 
   return (
     <Canvas
@@ -457,10 +520,10 @@ export function HeadViewer({ model, afterPositions, layout, curtain = 0.5, shadi
       dpr={[1, 2]}
     >
       <StudioLights />
-      <HeadPair data={model} afterPositions={afterPositions} shading={shading} onBaseline={onBaseline} splitRefs={{ before, after }} highlight={highlight} />
+      <HeadPair data={model} afterPositions={afterPositions} shading={shading} onBaseline={onBaseline} splitRefs={{ before, after }} highlight={highlight} heatFull={heatFull} boost={boost} />
       {/* Pan: right drag / two-finger drag (TASK_PACKAGE_B). Camera presets re-centre the target. */}
       <OrbitControls makeDefault enablePan screenSpacePanning minDistance={MIN_DISTANCE} maxDistance={MAX_DISTANCE} />
-      <CameraRig camera={camera} zoom={zoom} />
+      <CameraRig camera={camera} zoom={zoom} focus={focus} />
       <LayoutRenderer layout={layout} curtain={curtain} before={before} after={after} />
     </Canvas>
   );

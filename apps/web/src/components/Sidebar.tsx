@@ -1,6 +1,6 @@
 import { Box, Camera, Check, Lock, TriangleAlert } from 'lucide-react';
 import { useSimulation, type Step } from '../state/simulationStore';
-import { CORE_KEYS, TOOL_BY_KEY, formatValue } from '../studio/tools';
+import { TOOLS, TOOL_BY_KEY, formatValue } from '../studio/tools';
 
 const STEPS: Array<{ step: Step; n: number; label: string }> = [
   { step: 'upload', n: 1, label: 'Fotoğraf Yükleme' },
@@ -32,10 +32,10 @@ function ModelMetaCard() {
   );
 }
 
-/** Step 3: the contract tool values currently applied to the "after" mesh. */
+/** Step 3: the tool values (six contract + six bonus) currently applied to the "after" mesh. */
 function ChangesSummary() {
   const { params } = useSimulation();
-  const changed = CORE_KEYS.filter((k) => params[k] !== 0);
+  const changed = TOOLS.map((t) => t.key).filter((k) => params[k] !== 0);
   return (
     <div className="summary-mini">
       <h4>Uygulanan Değişiklikler</h4>

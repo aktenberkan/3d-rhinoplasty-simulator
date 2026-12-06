@@ -7,7 +7,7 @@ import { Topbar } from '../../components/Topbar';
 import { ViewerErrorBoundary, ViewerOverlay } from '../../components/ViewerStatus';
 import { AttenuationNote, DeformErrorNote, attenuationSummary } from '../../components/DeformNotes';
 import { useSimulation } from '../../state/simulationStore';
-import { CORE_KEYS, TOOL_BY_KEY, formatValue } from '../../studio/tools';
+import { TOOLS, TOOL_BY_KEY, formatValue } from '../../studio/tools';
 import { CAMERA_PRESETS, PRESET_BY_KEY, type CameraKey } from '../../three/cameraPresets';
 import { HeadViewer, type Request } from '../../three/HeadViewer';
 import type { EditedModel } from '../../three/useEditedModel';
@@ -15,7 +15,7 @@ import { ExportModal } from '../studio/ExportModal';
 import '../../styles/studio.css';
 import '../../styles/compare.css';
 
-type Mode = 'sbs' | 'curtain';
+type Mode = 'sbs' | 'curtain' | 'sheet';
 
 const KEY_STEP = 0.02;
 
@@ -75,6 +75,10 @@ function CurtainDivider({ value, onChange }: { value: number; onChange(v: number
   );
 }
 
+// Six fixed views for the sheet; each cell is its own small before/after canvas.
+const SHEET_CAMERAS: Request<CameraKey>[] = CAMERA_PRESETS.map((p) => ({ value: p.key, nonce: 1 }));
+const SHEET_ZOOM: Request<number> = { value: 1, nonce: 0 };
+
 export function ComparePage({ edit }: { edit: EditedModel }) {
   const { params, setStep } = useSimulation();
   const { model, source, isDemo, localLabel, bridge, afterPositions, deformError, safetyReport } = edit;
@@ -86,8 +90,8 @@ export function ComparePage({ edit }: { edit: EditedModel }) {
   // Zoom is wheel/pinch only here; a fixed request keeps HeadViewer's API unchanged.
   const zoom = useRef<Request<number>>({ value: 1, nonce: 0 }).current;
 
-  // Only the six contract tools change the mesh, so only they are listed as applied.
-  const changed = CORE_KEYS.filter((k) => params[k] !== 0);
+  // Contract tools and bonus tools both change the preview mesh.
+  const changed = TOOLS.map((t) => t.key).filter((k) => params[k] !== 0);
   // A zero parameter set reproduces the baseline exactly, so it is not labelled as a simulation.
   const simulated = afterPositions !== null && changed.length > 0;
   const attenuated = attenuationSummary(safetyReport) !== null;
@@ -133,7 +137,7 @@ export function ComparePage({ edit }: { edit: EditedModel }) {
           <button role="tab" aria-selected={mode === 'curtain'} className={'mode-btn' + (mode === 'curtain' ? ' active' : '')} onClick={() => setMode('curtain')}>
             <ArrowLeftRight aria-hidden /> Perde (Slider)
           </button>
-          <button className="mode-btn" disabled title="Tasarımda var; zorunlu kapsam tamamlanınca eklenecek">
+          <button role="tab" aria-selected={mode === 'sheet'} className={'mode-btn' + (mode === 'sheet' ? ' active' : '')} onClick={() => setMode('sheet')}>
             <Grid2x2 aria-hidden /> 6 Görünümlü Pafta
           </button>
           <button className="mode-btn" disabled title="Tasarımda var; zorunlu kapsam tamamlanınca eklenecek">
@@ -142,7 +146,7 @@ export function ComparePage({ edit }: { edit: EditedModel }) {
         </div>
       </section>
 
-      <div className="angle-strip">
+      <div className="angle-strip" hidden={mode === 'sheet'}>
         <div className="angle-buttons">
           {CAMERA_PRESETS.map((p) => (
             <button key={p.key} className={'angle-btn' + (camera.value === p.key ? ' active' : '')} onClick={() => goCamera(p.key)}>
@@ -155,7 +159,20 @@ export function ComparePage({ edit }: { edit: EditedModel }) {
         </span>
       </div>
 
-      <div className={'compare-card' + (mode === 'curtain' ? ' curtain' : '')}>
+      {mode === 'sheet' && source && (
+        <div className="sheet-grid">
+          {SHEET_CAMERAS.map((cam) => (
+            <div className="sheet-cell" key={cam.value}>
+              <ViewerErrorBoundary resetKey={(source?.sha256 ?? 'none') + cam.value}>
+                <HeadViewer model={source} afterPositions={afterPositions} layout="split" shading="texture" camera={cam} zoom={SHEET_ZOOM} />
+              </ViewerErrorBoundary>
+              <span className="sheet-label">{PRESET_BY_KEY[cam.value].label}</span>
+              <span className="sheet-sub">öncesi • sonrası</span>
+            </div>
+          ))}
+        </div>
+      )}
+      <div className={'compare-card' + (mode === 'curtain' ? ' curtain' : '')} hidden={mode === 'sheet'}>
         <div className="compare-stage">
           {model.status === 'loading' && <ViewerOverlay />}
           {model.status === 'error' && <ViewerOverlay error={model.message} />}

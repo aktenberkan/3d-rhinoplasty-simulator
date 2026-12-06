@@ -199,7 +199,7 @@ export function ToolPanel({
       {tab === 'bonus' && (
         <div className="bridge-note">
           <Info aria-hidden />
-          <span>Ek araçlar ortak değişiklik sözleşmesinde (changes.schema.json) henüz yok; ayrı dosyada dışa aktarılır.</span>
+          <span>Ek araçlar 3B önizlemede modele uygulanır (aynı burun maskeleriyle); ortak değişiklik sözleşmesinde (changes.schema.json) henüz yok, değerleri ayrı dosyada dışa aktarılır.</span>
         </div>
       )}
 

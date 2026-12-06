@@ -21,23 +21,24 @@ export function describeDeformError(error: string): { code: string; text: string
 const pct = (x: number) => '%' + String(Math.floor(x * 1000) / 10).replace('.', ',');
 
 /** Ratios shown to the user; null when nothing was reduced. */
-export function attenuationSummary(report: DeformReport | null): string | null {
+export function attenuationSummary(report: (DeformReport & { whole_edit_fraction?: number }) | null): string | null {
   if (!report?.attenuated) return null;
   const parts: string[] = [];
+  if (report.whole_edit_fraction !== undefined) parts.push(`tüm değişiklik: ${pct(report.whole_edit_fraction)} uygulandı`);
   if (report.pair_min_fraction < 1 - 1e-10) parts.push(`merkez hattı payı: en az ${pct(report.pair_min_fraction)}`);
   if (report.triangle_fraction < 1) parts.push(`üçgen güvenliği: ${pct(report.triangle_fraction)}`);
   return parts.join(' • ');
 }
 
 /** Amber note under the controls when the width request was reduced for mesh safety. */
-export function AttenuationNote({ report, className = 'bridge-note' }: { report: DeformReport | null; className?: string }) {
+export function AttenuationNote({ report, className = 'bridge-note' }: { report: (DeformReport & { whole_edit_fraction?: number }) | null; className?: string }) {
   const summary = attenuationSummary(report);
   if (!summary) return null;
   return (
     <div className={className} role="status" data-testid="attenuation-report">
       <ShieldAlert aria-hidden />
       <span>
-        <strong>Mesh güvenliği için istenen değişiklik azaltıldı.</strong> Genişlik değişikliği istenenin altında uygulandı ({summary}).
+        <strong>Mesh güvenliği için istenen değişiklik azaltıldı.</strong> {report?.whole_edit_fraction !== undefined ? 'Değer bileşimi mesh sınırını aştığı için tüm değişiklik orantılı olarak küçültüldü' : 'Genişlik değişikliği istenenin altında uygulandı'} ({summary}).
         Gösterilen değerler nominal taleptir; bu katsayılar gerçekleşmiş mm ölçüsü değildir.
       </span>
     </div>

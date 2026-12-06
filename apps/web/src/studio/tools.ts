@@ -1,6 +1,6 @@
 // Nose tool definitions for the studio UI (ported from pro-sicht-design/02-studyo.html).
 // The six core keys and ranges mirror shared/contracts/changes.schema.json and geometry/deform.py.
-// The six bonus tools are UI-only for now: they are NOT in the shared contract yet.
+// The six bonus tools deform the 3D preview (three/bonusTools.ts) but are NOT in the shared contract yet.
 
 import type { CameraKey } from '../three/cameraPresets';
 
@@ -53,12 +53,12 @@ export interface ToolDef {
 }
 
 export const TOOLS: ToolDef[] = [
-  { key: 'dorsal_hump_mm', label: 'Burun sırtı kemeri', short: 'Kemer', min: -4, max: 2, step: 0.1, unit: ' mm', refCam: 'rightProfile', refLabel: 'Profil (±90°)', down: 'kemer alındı, burun sırtı düzleşti', up: 'sırt yükseltildi, kemer belirginleşti' },
-  { key: 'tip_projection_mm', label: 'Burun ucu çıkıklığı', short: 'Uç çıkıklığı', min: -4, max: 4, step: 0.1, unit: ' mm', refCam: 'rightProfile', refLabel: 'Profil / Alt', down: 'burun ucu yüze yaklaştı', up: 'burun ucu öne çıktı' },
-  { key: 'tip_rotation_deg', label: 'Burun ucu kalkıklığı', short: 'Uç kalkıklığı', min: -15, max: 15, step: 1, unit: '°', refCam: 'rightProfile', refLabel: 'Profil (±90°)', down: 'burun ucu aşağı döndü', up: 'burun ucu yukarı kalktı' },
-  { key: 'tip_width_mm', label: 'Burun ucu genişliği', short: 'Uç genişliği', min: -3, max: 1, step: 0.1, unit: ' mm', refCam: 'front', refLabel: 'Ön / Alt', down: 'burun ucu inceldi', up: 'burun ucu genişledi', safeNote: 'Talep geometri korumasıyla azaltılabilir veya reddedilebilir; nominal değer gerçekleşmiş mm ölçüsü değildir.' },
-  { key: 'alar_width_mm', label: 'Kanat tabanı genişliği', short: 'Kanat tabanı', min: -4, max: 2, step: 0.1, unit: ' mm', refCam: 'bottom', refLabel: 'Ön / Alt', down: 'burun kanatları daraldı', up: 'burun kanatları genişledi' },
-  { key: 'bridge_width_mm', label: 'Burun sırtı genişliği', short: 'Sırt genişliği', min: -2, max: 2, step: 0.1, unit: ' mm', refCam: 'front', refLabel: 'Ön (0°)', down: 'burun sırtı inceldi', up: 'burun sırtı genişledi', safeNote: 'Talep geometri korumasıyla azaltılabilir veya reddedilebilir; nominal değer gerçekleşmiş mm ölçüsü değildir.' },
+  { key: 'dorsal_hump_mm', label: 'Burun sırtı kemeri', short: 'Kemer', min: -6, max: 4, step: 0.1, unit: ' mm', refCam: 'rightProfile', refLabel: 'Profil (±90°)', down: 'kemer alındı, burun sırtı düzleşti', up: 'sırt yükseltildi, kemer belirginleşti' },
+  { key: 'tip_projection_mm', label: 'Burun ucu çıkıklığı', short: 'Uç çıkıklığı', min: -5, max: 6, step: 0.1, unit: ' mm', refCam: 'rightProfile', refLabel: 'Profil / Alt', down: 'burun ucu yüze yaklaştı', up: 'burun ucu öne çıktı' },
+  { key: 'tip_rotation_deg', label: 'Burun ucu kalkıklığı', short: 'Uç kalkıklığı', min: -25, max: 15, step: 1, unit: '°', refCam: 'rightProfile', refLabel: 'Profil (±90°)', down: 'burun ucu aşağı döndü', up: 'burun ucu yukarı kalktı' },
+  { key: 'tip_width_mm', label: 'Burun ucu genişliği', short: 'Uç genişliği', min: -6, max: 2, step: 0.1, unit: ' mm', refCam: 'front', refLabel: 'Ön / Alt', down: 'burun ucu inceldi', up: 'burun ucu genişledi', safeNote: 'Talep geometri korumasıyla azaltılabilir veya reddedilebilir; nominal değer gerçekleşmiş mm ölçüsü değildir.' },
+  { key: 'alar_width_mm', label: 'Kanat tabanı genişliği', short: 'Kanat tabanı', min: -8, max: 4, step: 0.1, unit: ' mm', refCam: 'bottom', refLabel: 'Ön / Alt', down: 'burun kanatları daraldı', up: 'burun kanatları genişledi' },
+  { key: 'bridge_width_mm', label: 'Burun sırtı genişliği', short: 'Sırt genişliği', min: -4, max: 4, step: 0.1, unit: ' mm', refCam: 'front', refLabel: 'Ön (0°)', down: 'burun sırtı inceldi', up: 'burun sırtı genişledi', safeNote: 'Talep geometri korumasıyla azaltılabilir veya reddedilebilir; nominal değer gerçekleşmiş mm ölçüsü değildir.' },
 
   { key: 'radix_height_mm', label: 'Burun kökü yüksekliği', short: 'Kök', min: -3, max: 3, step: 0.1, unit: ' mm', refCam: 'rightProfile', refLabel: 'Profil', down: 'burun kökü alçaldı', up: 'burun kökü yükseldi' },
   { key: 'nose_length_mm', label: 'Burun uzunluğu', short: 'Uzunluk', min: -5, max: 5, step: 0.1, unit: ' mm', refCam: 'rightProfile', refLabel: 'Profil', down: 'burun kısaldı', up: 'burun uzadı' },

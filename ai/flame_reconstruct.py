@@ -40,7 +40,12 @@ from ai.texture_projection import bake_texture, uv_texel_map
 from ai.view_validation import REQUIRED_VIEWS, ViewPolicy, ViewValidationError, check_view, face_sharpness
 from services.api.adapter import AdapterUnavailable
 
-TEX_RES = 2048
+TEX_RES = int(os.environ.get("RHINO_TEX_RES", "3072"))
+HAIR_MODE = os.environ.get("RHINO_HAIR_MODE", "scalp_texture")
+if HAIR_MODE not in ("scalp_texture", "shell"):
+    raise ValueError("RHINO_HAIR_MODE must be scalp_texture or shell")
+if TEX_RES not in (1024, 2048, 3072, 4096):
+    raise ValueError("RHINO_TEX_RES must be 1024, 2048, 3072 or 4096")
 CACHE_DIR = Path(__file__).resolve().parents[1] / "models/cache"
 # FLAME is a metric head model (metres) and the export is x FLAME_TO_EXPORT, so 1 unit ~ 1 mm. The head's
 # absolute size comes from FLAME's shape fit to photos (no reference object): an estimate, not a measurement.
@@ -53,7 +58,7 @@ SCALE = {
 FLAME_PKL = Path(os.environ.get("PIXEL3DMM_FLAME_PKL", PIXEL3DMM_ROOT / "flame/FLAME2023Open/flame2023_Open.pkl"))
 CKPTS = (PIXEL3DMM_DIR / "pretrained_weights/normals.ckpt", PIXEL3DMM_DIR / "pretrained_weights/uv.ckpt")
 KEEP_WORK = os.environ.get("RHINO_FLAME_KEEP_WORK") == "1"  # keep Pixel3DMM intermediates (private QA)
-MAX_PHOTO_SIDE = int(os.environ.get("RHINO_MAX_PHOTO_SIDE", "2048"))
+MAX_PHOTO_SIDE = int(os.environ.get("RHINO_MAX_PHOTO_SIDE", "3072"))
 FRONT_PRIORITY = float(os.environ.get("RHINO_FRONT_PRIORITY", "0.85"))  # side photos yield where the front sees well
 EXTEND_FILL_PX = float(os.environ.get("RHINO_EXTEND_FILL_PX", "120"))  # photo colour fades into the scalp fill (no seam)
 NOSE_PROJ_ALPHA = float(os.environ.get("RHINO_NOSE_PROJ_ALPHA", "0"))  # OFF by default: see PROJECT_LOG (shape, not projection, is wrong)
@@ -209,8 +214,8 @@ def reconstruct_subject(front_path: str, right_45_path: str, left_45_path: str,
                         right_profile_path: Optional[str] = None, left_profile_path: Optional[str] = None,
                         video_path: Optional[str] = None, output_dir: Optional[str] = None,
                         policy: Optional[ViewPolicy] = None, hair_mesh: bool = False) -> dict:
-    """``hair_mesh``: also build the separate hair mesh (hair.glb). Off: bald head, the scalp
-    keeps the skin colour (the head texture never takes hair pixels either way)."""
+    """Hair defaults to texture on the head. The retained shell path requires
+    RHINO_HAIR_MODE=shell and hair_mesh=True; no shell is exported in scalp_texture mode."""
     import cv2
     import trimesh
 
@@ -313,6 +318,12 @@ def reconstruct_subject(front_path: str, right_45_path: str, left_45_path: str,
     tex, gen, stats = bake_texture(fits, topo.faces, tri_id, bary, fallback, photo_reg,
                                    seg_probs=_skin_seg(probs), extra_photo_masks=extra,
                                    front_priority=FRONT_PRIORITY, extend_fill_px=EXTEND_FILL_PX)
+    scalp_info = None
+    if HAIR_MODE == "scalp_texture":
+        from ai.scalp_texture import composite_scalp
+
+        tex, gen, scalp_info = composite_scalp(topo, res.canonical, res.views, images, probs, tex, gen, hair)
+        log.append(f"hair texture: {scalp_info['status']}; no separate geometry")
     occ = tri_id >= 0
     photo_frac = float((~gen[occ]).mean())
     timings["texture_ms"] = (time.perf_counter() - t) * 1000
@@ -363,7 +374,7 @@ def reconstruct_subject(front_path: str, right_45_path: str, left_45_path: str,
 
     # --- 4b. hair as its own mesh ------------------------------------------------------
     hair_info = None
-    if probs is not None and hair_mesh:
+    if probs is not None and hair_mesh and HAIR_MODE == "shell":
         t = time.perf_counter()
         from ai.hair_shell import bake_hair, export_hair_glb, fit_shell
 
@@ -437,7 +448,7 @@ def reconstruct_subject(front_path: str, right_45_path: str, left_45_path: str,
         "texture_stats": {"per_view_texels": stats["per_view"], "rejected_by_face_mask": stats["rejected"],
                           "hair_segmentation": seg is not None, "eyes": "projected from photos"},
         "texture_fill": "front-photo skin median, flagged in texture_generated_mask.png",
-        "hair": hair_info or {"status": "not requested" if not hair_mesh else "not generated (no segmenter)"},
+        "hair": scalp_info or hair_info or {"status": "not requested" if not hair_mesh else "not generated (no segmenter)"},
         "vertex_segments": {"head": {"start": 0, "end": int(len(V)), "flame_count": N_VERTS,
                                      "seam_copies": int(len(seam))}},
         "seam_copies": [[N_VERTS + k, int(s)] for k, s in enumerate(seam)],
