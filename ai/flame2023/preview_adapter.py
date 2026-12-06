@@ -1,0 +1,604 @@
+"""Isolated local-only experimental FLAME preview adapter.
+
+Allows running the real FLAME 2023 Open pipeline on personal local photos using
+an explicit local unverified candidate mapping. Never relaxes production gates,
+never enables unverified six-tool deformation masks, and never invents mm scale.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+
+import numpy as np
+import torch
+from PIL import Image
+
+from services.api.adapter import AdapterUnavailable, InvalidViewError
+
+from .asset_loader import load_asset, sha256_file
+from .cameras import initialize_weak_camera, project
+from .config import FitConfig
+from .detection import TASK_SHA256, TASK_URL, FaceDetector, load_rgb, view_problems
+from .fitting import fit, require_static_surface_mapping
+from .landmarks import SurfaceLandmarks
+from .mesh_export import export_checked
+from .model import FlameModel
+from .parameters import choose_device
+from .provenance import code_provenance, runtime_provenance
+from .texture_projection import bake, triangle_atlas
+from .validation import mesh_integrity
+from .visibility import normals, rasterize
+
+FRAME = "RH_Y_UP_Z_FORWARD"
+EXPERIMENTAL_BANNER = "EXPERIMENTAL — UNVERIFIED ANATOMICAL MAPPING"
+DEFAULT_PREVIEW_MAPPING = "/tmp/flame2023-private/nose-review/mapping.unverified.v1.json"
+DEFAULT_LANDMARKER_TASK = "/tmp/face_landmarker.task"
+MAX_WORKING_SIDE = 1600
+MIN_CROP_BRIGHTNESS = 35.0
+MAX_CROP_BRIGHTNESS = 235.0
+
+SCALE = dict(unit="mm_estimated", mm_to_world=None, source="pending_calibration")
+
+ROLE_LABELS_TR = {
+    "front": "Ön (0°)",
+    "right_45": "Sağ Çapraz (+45°)",
+    "left_45": "Sol Çapraz (-45°)",
+    "right_profile": "Sağ Profil (+90°)",
+    "left_profile": "Sol Profil (-90°)",
+}
+
+PROBLEM_MESSAGES_TR = {
+    "blurred_face": "Fotoğraf bulanık görünüyor; daha net bir çekim yükleyin.",
+    "face_too_small": "Yüz kadrajda çok küçük; kameraya daha yakın çekilmiş bir fotoğraf yükleyin.",
+    "too_dark": "Yüz bölgesi çok karanlık; daha eşit ve aydınlık ışıkta çekilmiş fotoğraf yükleyin.",
+    "too_bright": "Yüz bölgesi aşırı parlak; dengeli ışıkta çekilmiş fotoğraf yükleyin.",
+    "insufficient_visible_landmarks": "Görünür yüz işaret noktaları yetersiz.",
+    "insufficient_whole_face_anchors": "Yüz çerçeve noktaları bu açıda yeterince görünmüyor.",
+    "foreshortened_eye_distance": "Gözler arası mesafe bu açıda çok daralmış.",
+    "camera_initialization_failed": "Başlangıç kamera hizalaması kurulamadı.",
+}
+
+
+def _describe_view_issues(role: str, issues: list[str], obs: dict) -> str:
+    label = ROLE_LABELS_TR[role]
+    face_count = int(obs.get("face_count", 0))
+    if "expected_exactly_one_face" in issues:
+        if face_count == 0:
+            return (
+                f"{label}: Fotoğrafta yüz tespit edilemedi. "
+                "Aydınlık ortamda, yüzünüz tam kadrajda olacak şekilde yeniden yükleyin."
+            )
+        return (
+            f"{label}: Birden fazla yüz tespit edildi ({face_count}). "
+            "Yalnızca tek kişinin bulunduğu bir fotoğraf yükleyin."
+        )
+    if "incorrect_view_angle" in issues:
+        yaw = obs.get("validated_yaw_deg")
+        yaw_note = f" (algılanan açı: {round(float(yaw))}°)" if yaw is not None else ""
+        swap_hint = ""
+        if role == "right_45" and yaw is not None and -75 <= float(yaw) <= -20:
+            swap_hint = " Sağ +45° yerine Sol -45° fotoğrafını yüklemiş olabilirsiniz."
+        elif role == "left_45" and yaw is not None and 20 <= float(yaw) <= 75:
+            swap_hint = " Sol -45° yerine Sağ +45° fotoğrafını yüklemiş olabilirsiniz."
+        return f"{label}: Baş açısı beklenen aralıkta değil{yaw_note}.{swap_hint}"
+    for key in (
+        "blurred_face",
+        "face_too_small",
+        "too_dark",
+        "too_bright",
+        "foreshortened_eye_distance",
+        "insufficient_whole_face_anchors",
+        "insufficient_visible_landmarks",
+        "camera_initialization_failed",
+    ):
+        if key in issues:
+            return f"{label}: {PROBLEM_MESSAGES_TR[key]}"
+    return f"{label}: Fotoğraf doğrulama koşullarını karşılamıyor."
+
+
+def prepare_image(path: str | Path, max_side: int = MAX_WORKING_SIDE) -> dict:
+    """Load EXIF-normalized RGB image and proportionally resize large uploads."""
+    source_path = Path(path)
+    digest = sha256_file(source_path)
+    rgb = load_rgb(source_path)
+    original_h, original_w = rgb.shape[:2]
+    largest = max(original_h, original_w)
+    if largest > max_side:
+        scale = max_side / float(largest)
+        new_w = max(1, int(round(original_w * scale)))
+        new_h = max(1, int(round(original_h * scale)))
+        rgb = np.asarray(Image.fromarray(rgb).resize((new_w, new_h), Image.Resampling.LANCZOS))
+    return dict(
+        image=rgb,
+        image_sha256=digest,
+        original_size=[int(original_w), int(original_h)],
+        working_size=[int(rgb.shape[1]), int(rgb.shape[0])],
+    )
+
+
+def _crop_brightness(rgb: np.ndarray, landmarks: np.ndarray) -> float:
+    pts = np.asarray(landmarks)[:, :2]
+    low = np.maximum(np.floor(pts.min(0)).astype(int), [0, 0])
+    high = np.minimum(np.ceil(pts.max(0)).astype(int), [rgb.shape[1], rgb.shape[0]])
+    if high[0] <= low[0] or high[1] <= low[1]:
+        return 0.0
+    crop = rgb[low[1] : high[1], low[0] : high[0]]
+    return float(crop.mean()) if crop.size else 0.0
+
+
+def estimate_preview_visibility(
+    model: FlameModel,
+    mapping: SurfaceLandmarks,
+    xy_norm: np.ndarray,
+    yaw_deg: float,
+) -> np.ndarray:
+    """Estimate unreviewed self-occlusion visibility in isotropic [0, 1] image space."""
+    device = model.v_template.device
+    pose = torch.zeros(1, len(model.parents), 3, device=device)
+    pose[0, 0, 1] = float(np.deg2rad(yaw_deg))
+    expression = torch.zeros(1, model.expression_components, device=device)
+    with torch.no_grad():
+        vertices = model(torch.zeros(model.identity_components, device=device), expression, pose)
+        points = mapping(vertices)
+    template = points[0, :, :2].cpu().numpy() * [1, -1]
+    selected = xy_norm[mapping.detector_indices]
+    log_s, offset = initialize_weak_camera(
+        torch.tensor(template, dtype=torch.float32),
+        torch.tensor(selected, dtype=torch.float32),
+        torch.ones(len(selected), dtype=torch.float32),
+    )
+    scale = float(log_s.exp())
+    translation = offset.numpy()
+    logscale = torch.tensor([np.log(scale)], device=device, dtype=torch.float32)
+    trans = torch.tensor(translation[None], device=device, dtype=torch.float32)
+    with torch.no_grad():
+        projected = project(vertices, logscale, trans)[0].cpu().numpy()
+    z = vertices[0, :, 2].cpu().numpy()
+    projected_512 = np.column_stack((projected * 512, z))
+    depth, _, _ = rasterize(projected_512, model.faces.cpu().numpy(), 512, 512)
+    lm_xyz = points[0].cpu().numpy()
+    lm_xy = (lm_xyz[:, :2] * [1, -1] * scale + translation) * 512
+    ij = np.rint(lm_xy).astype(int)
+    inside = (ij >= 0).all(1) & (ij < 512).all(1)
+    ij = np.clip(ij, 0, 511)
+    observed_depth = depth[ij[:, 1], ij[:, 0]]
+    visible = inside & np.isfinite(observed_depth) & (np.abs(lm_xyz[:, 2] - observed_depth) < 0.005 * np.ptp(z))
+    n = normals(vertices[0].cpu().numpy(), model.faces.cpu().numpy())
+    point_normals = (n[mapping.triangles] * mapping.barycentric[:, :, None]).sum(1)
+    visible &= point_normals[:, 2] > 0.05
+    return visible.astype(float)
+
+
+class Flame2023LocalPreviewAdapter:
+    """Local-only experimental preview adapter with explicit unverified guard."""
+
+    def __init__(
+        self,
+        *,
+        allow_unverified: bool = False,
+        mapping_path: str | Path | None = None,
+        task_path: str | Path | None = None,
+        device: str | None = None,
+        fit_config: FitConfig | None = None,
+    ):
+        self.allow_unverified = allow_unverified
+        self.mapping_path = mapping_path
+        self.task_path = task_path
+        self.requested_device = device
+        self.fit_config = fit_config
+        self.model: FlameModel | None = None
+        self.detector: FaceDetector | None = None
+        self.mapping: SurfaceLandmarks | None = None
+        self.arrays: dict | None = None
+        self.metadata: dict | None = None
+        self.mapping_sha256: str | None = None
+        self.atlas = None
+
+    def _initialize(self):
+        if self.model is not None:
+            return
+        if not self.allow_unverified or os.getenv("FLAME_ENABLE_LOCAL_UNVERIFIED_PREVIEW") != "1":
+            raise AdapterUnavailable("local_unverified_preview_disabled")
+        mapping_file = Path(
+            self.mapping_path or os.getenv("FLAME_PREVIEW_LANDMARK_MAPPING", DEFAULT_PREVIEW_MAPPING)
+        ).expanduser()
+        task_file = Path(self.task_path or os.getenv("FACE_LANDMARKER_PATH", DEFAULT_LANDMARKER_TASK)).expanduser()
+        if not mapping_file.is_file() or not task_file.is_file():
+            raise AdapterUnavailable("preview_local_assets_missing")
+        try:
+            arrays, meta = load_asset()
+            document = json.loads(mapping_file.read_text())
+            mapping = SurfaceLandmarks(
+                document, arrays["f"], meta["weights_sha256"], allow_unverified=True
+            )
+            require_static_surface_mapping(mapping)
+            if not {"nasion", "pronasale", "subnasale", "alare_left", "alare_right", "columella"} <= set(
+                mapping.names
+            ):
+                raise ValueError("six_nasal_correspondences_required")
+            device = choose_device(self.requested_device or os.getenv("FLAME_DEVICE", "cpu"))
+            model = FlameModel(
+                arrays,
+                identity_components=meta["identity_components"],
+                basis_layout_source=meta["basis_layout_source"],
+            ).to(device)
+            detector = FaceDetector(task_file)
+        except (ValueError, FileNotFoundError, RuntimeError) as exc:
+            raise AdapterUnavailable("flame_preview_initialization_failed") from exc
+        self.atlas = triangle_atlas(arrays["f"])
+        self.arrays = arrays
+        self.metadata = meta
+        self.mapping = mapping
+        self.mapping_sha256 = sha256_file(mapping_file)
+        self.model = model
+        self.detector = detector
+
+    def reconstruct_subject(
+        self,
+        front_path,
+        right_45_path,
+        left_45_path,
+        right_profile_path=None,
+        left_profile_path=None,
+        video_path=None,
+        output_dir=None,
+        progress=None,
+    ):
+        start = time.perf_counter()
+        self._initialize()
+        timings = {"model_init_ms": (time.perf_counter() - start) * 1000}
+        if output_dir is None:
+            raise ValueError("private output_dir required")
+        out = Path(output_dir)
+        if any((parent / ".git").exists() for parent in (out.resolve(), *out.resolve().parents)):
+            raise ValueError("private outputs must be outside Git")
+        out.mkdir(parents=True, exist_ok=True, mode=0o700)
+
+        roles = dict(
+            front=front_path,
+            right_45=right_45_path,
+            left_45=left_45_path,
+            right_profile=right_profile_path,
+            left_profile=left_profile_path,
+        )
+        required_roles = {"front", "right_45", "left_45"}
+        seen_hashes: dict[str, str] = {}
+        prepared_images: dict[str, dict] = {}
+        views: list[dict] = []
+        skipped: dict[str, dict] = {}
+        view_validations: dict[str, dict] = {}
+        nose_mask = self.mapping.nose
+        face_mask = ~nose_mask
+
+        for role, path in roles.items():
+            if path is None:
+                continue
+            prepared = prepare_image(path)
+            digest = prepared["image_sha256"]
+            if digest in seen_hashes:
+                other = seen_hashes[digest]
+                if role in required_roles or other in required_roles:
+                    raise InvalidViewError(
+                        f"{ROLE_LABELS_TR[role]} ve {ROLE_LABELS_TR[other]} için aynı fotoğraf yüklenmiş. "
+                        "Her açı için farklı bir fotoğraf yükleyin."
+                    )
+                skipped[role] = {
+                    "issues": ["duplicate_image"],
+                    "message": _describe_view_issues(role, ["duplicate_image"], {}),
+                }
+                view_validations[role] = {"accepted": False, "issues": ["duplicate_image"]}
+                continue
+            seen_hashes[digest] = role
+            prepared_images[role] = prepared
+
+        for role, prepared in prepared_images.items():
+            t = time.perf_counter()
+            digest = prepared["image_sha256"]
+            rgb = prepared["image"]
+            obs = self.detector.observe(rgb)
+            issues = list(obs["problems"])
+            brightness = None
+            validated_yaw = None
+            if obs["valid"]:
+                # Verified on 102 London triplets: detector yaw matches FLAME +Y rotation sign.
+                validated_yaw = float(obs["yaw_deg"])
+                obs["validated_yaw_deg"] = validated_yaw
+                issues = view_problems(
+                    role, validated_yaw, obs["sharpness"], obs["crop_size"][0], obs["face_count"]
+                )
+                brightness = _crop_brightness(rgb, obs["landmarks"])
+                if brightness < MIN_CROP_BRIGHTNESS:
+                    issues.append("too_dark")
+                elif brightness > MAX_CROP_BRIGHTNESS:
+                    issues.append("too_bright")
+
+            if issues:
+                msg = _describe_view_issues(role, issues, obs)
+                if role in required_roles:
+                    raise InvalidViewError(msg)
+                skipped[role] = {"issues": issues, "message": msg}
+                view_validations[role] = {
+                    "accepted": False,
+                    "issues": issues,
+                    "yaw_deg": validated_yaw,
+                    "sharpness": obs.get("sharpness"),
+                    "brightness": brightness,
+                    "original_size": prepared["original_size"],
+                    "working_size": prepared["working_size"],
+                }
+                continue
+
+            norm_extent = float(max(rgb.shape[0], rgb.shape[1]))
+            points = np.asarray(obs["landmarks"], dtype=float)
+            xy_norm = points[:, :2] / norm_extent
+            try:
+                visibility = estimate_preview_visibility(self.model, self.mapping, xy_norm, validated_yaw)
+            except ValueError as exc:
+                issues = ["camera_initialization_failed"]
+                msg = _describe_view_issues(role, issues, obs)
+                if role in required_roles:
+                    raise InvalidViewError(msg) from exc
+                skipped[role] = {"issues": issues, "message": msg}
+                view_validations[role] = {"accepted": False, "issues": issues}
+                continue
+
+            if int((visibility > 0).sum()) < 4:
+                issues = ["insufficient_visible_landmarks"]
+            elif int((visibility[face_mask] > 0).sum()) < 3:
+                issues = ["insufficient_whole_face_anchors"]
+            if issues:
+                msg = _describe_view_issues(role, issues, obs)
+                if role in required_roles:
+                    raise InvalidViewError(msg)
+                skipped[role] = {"issues": issues, "message": msg}
+                view_validations[role] = {"accepted": False, "issues": issues}
+                continue
+
+            iod_norm = float(np.linalg.norm(xy_norm[33] - xy_norm[263]))
+            crop_width_norm = float(obs["crop_size"][0]) / norm_extent
+            if not np.isfinite(iod_norm) or iod_norm <= 0 or iod_norm < 0.12 * crop_width_norm:
+                if role in required_roles:
+                    raise InvalidViewError(_describe_view_issues(role, ["foreshortened_eye_distance"], obs))
+                normalizer_value = None
+                normalizer_source = "front_iod_fallback"
+            else:
+                normalizer_value = iod_norm
+                normalizer_source = "per_view_iod"
+
+            elapsed_view_ms = (time.perf_counter() - t) * 1000
+            timings["landmarks_validation_" + role + "_ms"] = elapsed_view_ms
+            view_validations[role] = {
+                "accepted": True,
+                "issues": [],
+                "yaw_deg": validated_yaw,
+                "sharpness": float(obs["sharpness"]),
+                "brightness": brightness,
+                "original_size": prepared["original_size"],
+                "working_size": prepared["working_size"],
+                "image_sha256": digest,
+                "visible_landmarks": int((visibility > 0).sum()),
+                "visible_face_anchors": int((visibility[face_mask] > 0).sum()),
+                "visible_nose_points": int((visibility[nose_mask] > 0).sum()),
+                "normalizer_source": normalizer_source,
+            }
+            views.append(
+                dict(
+                    name=role,
+                    image=rgb,
+                    norm_extent=norm_extent,
+                    xy_norm=xy_norm,
+                    observation=obs,
+                    visible=visibility,
+                    iod=normalizer_value,
+                    normalizer_source=normalizer_source,
+                )
+            )
+
+        front_view = next((v for v in views if v["name"] == "front"), None)
+        if front_view is None or front_view["iod"] is None or front_view["iod"] < 0.08:
+            raise InvalidViewError("Ön (0°) fotoğrafta iki göz arası mesafe güvenilir şekilde ölçülemedi.")
+        front_iod = float(front_view["iod"])
+        for v in views:
+            if v["iod"] is None:
+                v["iod"] = front_iod
+            view_validations[v["name"]]["normalizer_value"] = float(v["iod"])
+
+        device = self.model.v_template.device
+
+        def tensor(value):
+            return torch.as_tensor(np.asarray(value), dtype=torch.float32, device=device)
+
+        target = tensor([v["xy_norm"][self.mapping.detector_indices] for v in views])
+        visible = tensor([v["visible"] for v in views])
+        normalizer = tensor([v["iod"] for v in views])
+        yaw = [float(v["observation"]["validated_yaw_deg"]) for v in views]
+
+        t = time.perf_counter()
+        cfg = self.fit_config or FitConfig.from_env()
+        # Nose-aware fitting remains off until reviewed holdout evidence proves a nasal gain.
+        params, fit_report = fit(
+            self.model,
+            self.mapping,
+            target,
+            visible,
+            normalizer,
+            yaw_degrees=yaw,
+            config=cfg,
+            nose_aware=False,
+        )
+        if device.type == "cuda":
+            torch.cuda.synchronize()
+        timings["multiview_fit_ms"] = (time.perf_counter() - t) * 1000
+        if float(params.identity.norm()) <= 1e-6:
+            raise ValueError("person_conditioning_failed_neutral_template")
+
+        with torch.no_grad():
+            posed = self.model(params.identity, params.expression, params.pose)
+            xy_proj_norm = project(posed, params.log_scale, params.translation).cpu().numpy()
+            posed_np = posed.cpu().numpy()
+            canonical = (
+                self.model(
+                    params.identity,
+                    torch.zeros_like(params.expression[:1]),
+                    torch.zeros_like(params.pose[:1]),
+                )[0]
+                .cpu()
+                .numpy()
+            )
+        integrity = mesh_integrity(canonical, self.arrays["f"], reference=self.arrays["v_template"])
+        if any(
+            integrity[key]
+            for key in (
+                "collapsed_faces",
+                "inverted_relative_to_reference",
+                "invalid_vertex_normals",
+                "nonmanifold_edges",
+                "inconsistent_internal_edge_winding",
+            )
+        ):
+            raise ValueError("fitted_mesh_integrity_failed")
+
+        t = time.perf_counter()
+        uv, faces, source, size = self.atlas
+        texture_views = [
+            dict(
+                name=v["name"],
+                image=v["image"],
+                vertices=posed_np[i],
+                projected=np.column_stack((xy_proj_norm[i] * v["norm_extent"], posed_np[i, :, 2])),
+            )
+            for i, v in enumerate(views)
+        ]
+        if progress is not None:
+            progress("texturing")
+        texture, coverage = bake(self.arrays["f"], uv, faces, size, texture_views)
+        if coverage["photo_fraction"] <= 0:
+            raise ValueError("photo_texture_empty")
+        timings["texture_ms"] = (time.perf_counter() - t) * 1000
+
+        t = time.perf_counter()
+        glb_name = "flame_experimental_UNVERIFIED.glb"
+        tex_name = "albedo_UNVERIFIED.png"
+        lm_name = "landmarks_UNVERIFIED.json"
+        mesh_meta = export_checked(
+            out / glb_name,
+            canonical[source],
+            faces,
+            uv,
+            texture,
+            normals(canonical, self.arrays["f"])[source],
+        )
+        Image.fromarray(texture).save(out / tex_name)
+
+        nasal_landmarks = {}
+        for row, tri, bary in zip(
+            self.mapping.document["points"], self.mapping.triangles, self.mapping.barycentric
+        ):
+            if row.get("region") != "nose":
+                continue
+            orig_vertex = int(tri[int(np.argmax(bary))])
+            export_matches = np.flatnonzero(source == orig_vertex)
+            export_vertex = int(export_matches[0]) if len(export_matches) else None
+            xyz = (canonical[tri] * bary[:, None]).sum(0)
+            nasal_landmarks[row["name"]] = dict(
+                vertex_index=export_vertex,
+                original_flame_vertex_index=orig_vertex,
+                face_index=int(row["face_index"]),
+                barycentric=[float(b) for b in bary],
+                xyz=[float(c) for c in xyz],
+                review_status="unverified",
+            )
+        (out / lm_name).write_text(
+            json.dumps(
+                dict(
+                    coordinate_system=FRAME,
+                    review_status="unverified",
+                    production_allowed=False,
+                    landmarks=nasal_landmarks,
+                ),
+                indent=2,
+            )
+        )
+        timings["export_ms"] = (time.perf_counter() - t) * 1000
+        timings["total_backend_ms"] = (time.perf_counter() - start) * 1000
+        if device.type == "cuda":
+            timings["peak_vram_mb"] = torch.cuda.max_memory_allocated() / 2**20
+
+        provenance = code_provenance()
+        metadata = dict(
+            self.metadata,
+            experimental_banner=EXPERIMENTAL_BANNER,
+            review_status="unverified",
+            production_allowed=False,
+            likeness_review="pending",
+            ground_truth_3d=False,
+            reference_kind="personal_photos_2d_only",
+            model_repo_commit="not_applicable_official_binary_release",
+            code_repo_commit=provenance["commit"],
+            code_provenance=provenance,
+            runtime=runtime_provenance(),
+            landmarker=dict(
+                name="MediaPipe Face Landmarker",
+                task_sha256=TASK_SHA256,
+                source=TASK_URL,
+                license="Apache-2.0",
+            ),
+            license_status="CC-BY-4.0 Open model; original decoder",
+            coordinate_system=FRAME,
+            mapping_sha256=self.mapping_sha256,
+            mapping_protocol=self.mapping.document.get("protocol_version"),
+            mapping_review_status="unverified",
+            visibility_policy="unreviewed_template_raster_self_occlusion_only",
+            source_views=[v["name"] for v in views],
+            geometry_views=[v["name"] for v in views],
+            skipped_views=skipped,
+            view_validations=view_validations,
+            scale=SCALE,
+            timings=timings,
+            fit=fit_report,
+            person_conditioned=True,
+            shape_norm=float(params.identity.norm()),
+            nose_refinement="disabled_pending_reviewed_holdout_gain",
+            nose_tools_disabled_reason=(
+                "Anatomik eşleme, burun ROI maskeleri ve milimetre ölçeği henüz insan onayından geçmedi."
+            ),
+            texture=coverage,
+            mesh=mesh_meta,
+            mesh_integrity=integrity,
+            video="provided_but_unused" if video_path else "not_provided",
+            normalizer="isotropic_max_side_iod_with_front_iod_profile_fallback",
+            device=str(device),
+            peak_ram_mb=None,
+            seam_method="fixed_per_triangle_copies_before_binding",
+        )
+        (out / "reconstruction_metadata.json").write_text(json.dumps(metadata, indent=2))
+        model = dict(
+            schema_version="1.0",
+            model_id="flame-open-exp-" + mesh_meta["vertex_order_hash"][:12],
+            subject_id=out.name,
+            coordinate_system=FRAME,
+            mesh=dict(url=glb_name, format="glb", **mesh_meta),
+            texture=dict(url=tex_name, source="projected_user_photos", uv_available=True),
+            landmarks=dict(url=lm_name, coordinate_space="mesh"),
+            scale=SCALE,
+            created_at=datetime.now(timezone.utc).isoformat(),
+            pipeline=dict(
+                name="flame2023_open_local_experimental_preview",
+                experimental=True,
+                review_status="unverified",
+                production_allowed=False,
+            ),
+        )
+        return dict(
+            model=model,
+            artifacts=dict(
+                baseline_glb=glb_name,
+                metadata="reconstruction_metadata.json",
+                landmarks=lm_name,
+                texture=tex_name,
+            ),
+        )

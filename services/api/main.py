@@ -72,6 +72,9 @@ def create_app(
     max_request_bytes=80 * 1024 * 1024,
     min_dimension=128,
     allowed_origins=None,
+    result_validator=None,
+    health_extra=None,
+    detailed_invalid_view_messages=False,
 ):
     app = FastAPI(title="3D Rhinoplasty Simulator", version="0.1.0")
     runtime = Path(runtime_root or os.getenv("NOSE_RUNTIME_ROOT", "runtime/inputs")).resolve()
@@ -121,16 +124,20 @@ def create_app(
     @app.get("/health")
     def health():
         unavailable = isinstance(app.state.adapter, UnavailableAdapter)
-        return {
+        payload = {
             "status": "ok",
             "model_status": "not_ready" if unavailable else "adapter_configured",
             "adapter_available": not unavailable,
             "code": "adapter_unavailable" if unavailable else None,
         }
+        if health_extra:
+            payload.update(health_extra)
+        return payload
 
     def run_job(job_id, inputs):
         jobs = app.state.jobs
         out_dir = outputs / job_id
+        validator = result_validator or validate_result
         try:
             with jobs.worker_lock:
                 jobs.transition(job_id, "reconstructing")
@@ -147,16 +154,21 @@ def create_app(
                 # FLAME reports the actual texturing boundary; legacy adapters complete atomically.
                 if jobs.get(job_id)["status"] != "texturing":
                     jobs.transition(job_id, "texturing")
-                output = validate_result(result, job_id, app.state.artifacts)
+                output = validator(result, job_id, app.state.artifacts)
                 jobs.transition(job_id, "ready", output=output)
         except Exception as exc:
             stage = jobs.get(job_id)["status"]
             if isinstance(exc, InvalidViewError):
                 code, stage = "invalid_view", "validating"
-                message = (
+                default_message = (
                     "Fotoğraflardan biri beklenen açı veya kalite koşullarını karşılamıyor. "
                     "Fotoğraf yönergelerine göre yeniden yükleyin."
                 )
+                detail = str(exc).strip() if detailed_invalid_view_messages else ""
+                if detail and "/" not in detail and "\\" not in detail:
+                    message = detail
+                else:
+                    message = default_message
             elif isinstance(exc, AdapterUnavailable):
                 code, message = "adapter_unavailable", "AI adaptörü henüz hazır değil."
             else:

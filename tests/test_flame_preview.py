@@ -1,0 +1,387 @@
+"""Isolated local experimental FLAME preview tests and production guard checks."""
+
+# ruff: noqa: E402
+from __future__ import annotations
+
+import io
+import json
+import os
+import subprocess
+import sys
+import zipfile
+from pathlib import Path
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+import trimesh
+from fastapi.testclient import TestClient
+from PIL import Image
+
+from ai.flame2023.preview_adapter import (
+    EXPERIMENTAL_BANNER,
+    Flame2023LocalPreviewAdapter,
+    prepare_image,
+)
+from scripts.cleanup_flame_preview import cleanup_preview
+from services.api import compose_ai
+from services.api.adapter import AdapterUnavailable, InvalidViewError
+from services.api.main import create_app
+from services.api.preview_app import create_preview_app, parse_loopback_origins
+from tests.test_api import post
+
+
+def _write_fake_preview_artifacts(out_dir: Path, *, production_allowed=False, mm_to_world=None, include_regions=False):
+    mesh = trimesh.creation.icosphere(subdivisions=1)
+    uv = np.column_stack(((mesh.vertices[:, 0] + 1) / 2, (mesh.vertices[:, 1] + 1) / 2))
+    mesh.visual = trimesh.visual.texture.TextureVisuals(uv=uv, image=Image.new("RGB", (8, 8), "tan"))
+    mesh.export(out_dir / "flame_experimental_UNVERIFIED.glb")
+    exported = trimesh.load(out_dir / "flame_experimental_UNVERIFIED.glb", force="scene", process=False)
+    actual = next(iter(exported.geometry.values()))
+    from geometry.nose_regions import mesh_identity
+
+    vh, th = mesh_identity(actual.vertices, actual.faces)
+    Image.new("RGB", (8, 8), "tan").save(out_dir / "albedo_UNVERIFIED.png")
+    scale = {"unit": "mm_estimated", "mm_to_world": mm_to_world, "source": "pending_calibration"}
+    if mm_to_world is not None:
+        scale["source"] = "other"
+        scale["notes"] = "unexpected"
+    model = dict(
+        schema_version="1.0",
+        model_id="flame-open-exp-test",
+        subject_id=out_dir.name,
+        coordinate_system="RH_Y_UP_Z_FORWARD",
+        mesh={
+            "url": "flame_experimental_UNVERIFIED.glb",
+            "format": "glb",
+            "vertex_count": len(actual.vertices),
+            "face_count": len(actual.faces),
+            "vertex_order_hash": vh,
+            "topology_id": th,
+        },
+        texture={"url": "albedo_UNVERIFIED.png", "source": "projected_user_photos", "uv_available": True},
+        landmarks={"url": "landmarks_UNVERIFIED.json", "coordinate_space": "mesh"},
+        scale=scale,
+    )
+    landmarks = {
+        "coordinate_system": "RH_Y_UP_Z_FORWARD",
+        "review_status": "unverified",
+        "production_allowed": False,
+        "landmarks": {},
+    }
+    metadata = {
+        "experimental_banner": EXPERIMENTAL_BANNER,
+        "review_status": "unverified",
+        "production_allowed": production_allowed,
+        "likeness_review": "pending",
+        "ground_truth_3d": False,
+        "reference_kind": "personal_photos_2d_only",
+        "model_name": "FLAME 2023 Open",
+        "model_repo_commit": "test",
+        "weights_file": "flame2023_Open.pkl",
+        "weights_sha256": "0" * 64,
+        "license_status": "CC-BY-4.0",
+        "source_views": ["front", "right_45", "left_45"],
+        "scale": scale,
+        "coordinate_system": "RH_Y_UP_Z_FORWARD",
+        "timings": {"total_backend_ms": 1},
+    }
+    (out_dir / "landmarks_UNVERIFIED.json").write_text(json.dumps(landmarks))
+    (out_dir / "reconstruction_metadata.json").write_text(json.dumps(metadata))
+    artifacts = {
+        "baseline_glb": "flame_experimental_UNVERIFIED.glb",
+        "metadata": "reconstruction_metadata.json",
+        "landmarks": "landmarks_UNVERIFIED.json",
+        "texture": "albedo_UNVERIFIED.png",
+    }
+    if include_regions:
+        (out_dir / "nose_regions.json").write_text("{}")
+        artifacts["nose_regions"] = "nose_regions.json"
+    return {"model": model, "artifacts": artifacts}
+
+
+def test_compose_flame_preview_refuses_import_without_explicit_flag(monkeypatch):
+    env = dict(os.environ)
+    env.pop("FLAME_ENABLE_LOCAL_UNVERIFIED_PREVIEW", None)
+    proc = subprocess.run(
+        [sys.executable, "-c", "import services.api.compose_flame_preview"],
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert proc.returncode != 0
+    assert "FLAME_ENABLE_LOCAL_UNVERIFIED_PREVIEW=1" in proc.stderr
+
+    env["FLAME_ENABLE_LOCAL_UNVERIFIED_PREVIEW"] = "0"
+    proc_zero = subprocess.run(
+        [sys.executable, "-c", "import services.api.compose_flame_preview"],
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert proc_zero.returncode != 0
+
+
+def test_preview_cors_rejects_wildcard_and_non_loopback(monkeypatch, tmp_path):
+    monkeypatch.setenv("FLAME_ENABLE_LOCAL_UNVERIFIED_PREVIEW", "1")
+    with pytest.raises(ValueError, match="wildcard"):
+        parse_loopback_origins("*")
+    with pytest.raises(ValueError, match="non-loopback"):
+        parse_loopback_origins("http://192.168.1.25:5173")
+    with pytest.raises(ValueError, match="loopback-only"):
+        create_preview_app(
+            runtime_root=tmp_path / "in",
+            outputs_root=tmp_path / "out",
+            allowed_origins=["https://example.com"],
+        )
+    assert parse_loopback_origins() == ["http://localhost:5173", "http://127.0.0.1:5173"]
+
+
+def test_production_api_still_refuses_unverified_assets_even_with_preview_env(photos, tmp_path, monkeypatch):
+    pytest.importorskip("torch")
+    monkeypatch.setenv("FLAME_ENABLE_LOCAL_UNVERIFIED_PREVIEW", "1")
+    for k in ("FLAME_LANDMARK_MAPPING", "FLAME_NOSE_REGIONS", "FLAME_NOSE_WEIGHTS", "FACE_LANDMARKER_PATH"):
+        monkeypatch.delenv(k, raising=False)
+    app = create_app(
+        adapter=compose_ai.LazyFlame2023OpenAdapter(),
+        runtime_root=tmp_path / "inputs",
+        outputs_root=tmp_path / "outputs",
+    )
+    with TestClient(app) as client:
+        response = post(client, photos)
+        assert response.status_code == 202
+        job_id = response.json()["job_id"]
+        job = client.get(f"/api/v1/jobs/{job_id}").json()
+        result = client.get(f"/api/v1/jobs/{job_id}/result")
+        assert job["status"] == "failed"
+        assert job["error"]["code"] == "adapter_unavailable"
+        assert result.status_code == 409
+
+
+def test_preview_adapter_requires_double_guard(monkeypatch):
+    monkeypatch.delenv("FLAME_ENABLE_LOCAL_UNVERIFIED_PREVIEW", raising=False)
+    with pytest.raises(AdapterUnavailable, match="local_unverified_preview_disabled"):
+        Flame2023LocalPreviewAdapter(allow_unverified=True).reconstruct_subject("f", "r", "l")
+    monkeypatch.setenv("FLAME_ENABLE_LOCAL_UNVERIFIED_PREVIEW", "1")
+    with pytest.raises(AdapterUnavailable, match="local_unverified_preview_disabled"):
+        Flame2023LocalPreviewAdapter(allow_unverified=False).reconstruct_subject("f", "r", "l")
+
+
+def test_preview_app_publishes_readonly_experimental_result_and_blocks_unsafe_metadata(
+    photos, tmp_path, monkeypatch
+):
+    monkeypatch.setenv("FLAME_ENABLE_LOCAL_UNVERIFIED_PREVIEW", "1")
+
+    class GoodFake:
+        def reconstruct_subject(self, output_dir=None, **kwargs):
+            return _write_fake_preview_artifacts(Path(output_dir))
+
+    app = create_preview_app(
+        adapter=GoodFake(),
+        runtime_root=tmp_path / "in1",
+        outputs_root=tmp_path / "out1",
+    )
+    with TestClient(app) as client:
+        health = client.get("/health").json()
+        assert health["experimental_preview"] is True
+        assert health["production_allowed"] is False
+        assert health["review_status"] == "unverified"
+        res = post(client, photos)
+        assert res.status_code == 202
+        job_id = res.json()["job_id"]
+        result = client.get(f"/api/v1/jobs/{job_id}/result").json()
+        assert result["capabilities"] == {
+            "editable_mesh": False,
+            "photo_projected_texture": True,
+            "nose_tools": [],
+        }
+        assert result["experimental"]["banner"] == EXPERIMENTAL_BANNER
+        assert result["experimental"]["production_allowed"] is False
+        assert result["experimental"]["ground_truth_3d"] is False
+        assert result["model"]["scale"]["mm_to_world"] is None
+    assert not list((tmp_path / "in1").glob("*"))
+
+    for bad_kwargs in [
+        dict(production_allowed=True),
+        dict(mm_to_world=0.001),
+        dict(include_regions=True),
+    ]:
+
+        class BadFake:
+            def __init__(self, kw):
+                self.kw = kw
+
+            def reconstruct_subject(self, output_dir=None, **kwargs):
+                return _write_fake_preview_artifacts(Path(output_dir), **self.kw)
+
+        bad_app = create_preview_app(
+            adapter=BadFake(bad_kwargs),
+            runtime_root=tmp_path / "in_bad",
+            outputs_root=tmp_path / "out_bad",
+        )
+        with TestClient(bad_app) as client:
+            job_id = post(client, photos).json()["job_id"]
+            job = client.get(f"/api/v1/jobs/{job_id}").json()
+            assert job["status"] == "failed"
+            assert job["error"]["code"] == "reconstruction_failed"
+        assert not list((tmp_path / "out_bad").glob("*"))
+
+
+def test_preview_error_redaction_and_turkish_invalid_view_messages(photos, tmp_path, monkeypatch):
+    monkeypatch.setenv("FLAME_ENABLE_LOCAL_UNVERIFIED_PREVIEW", "1")
+
+    class InvalidAdapter:
+        def __init__(self, msg):
+            self.msg = msg
+
+        def reconstruct_subject(self, **kwargs):
+            raise InvalidViewError(self.msg)
+
+    app_clean = create_preview_app(
+        adapter=InvalidAdapter("Ön (0°): Fotoğrafta yüz tespit edilemedi."),
+        runtime_root=tmp_path / "in_a",
+        outputs_root=tmp_path / "out_a",
+    )
+    with TestClient(app_clean) as client:
+        job_id = post(client, photos).json()["job_id"]
+        job = client.get(f"/api/v1/jobs/{job_id}").json()
+        assert job["status"] == "failed"
+        assert job["error"]["code"] == "invalid_view"
+        assert job["error"]["message"] == "Ön (0°): Fotoğrafta yüz tespit edilemedi."
+
+    app_redact = create_preview_app(
+        adapter=InvalidAdapter("/private/secret/path/front.jpg failed"),
+        runtime_root=tmp_path / "in_b",
+        outputs_root=tmp_path / "out_b",
+    )
+    with TestClient(app_redact) as client:
+        job_id = post(client, photos).json()["job_id"]
+        job = client.get(f"/api/v1/jobs/{job_id}").json()
+        assert job["error"]["code"] == "invalid_view"
+        assert "/private" not in job["error"]["message"]
+
+
+def test_prepare_image_preserves_portrait_aspect_ratio(tmp_path):
+    p = tmp_path / "portrait.jpg"
+    Image.new("RGB", (1800, 2400), (120, 110, 100)).save(p)
+    prepared = prepare_image(p, max_side=1600)
+    assert prepared["original_size"] == [1800, 2400]
+    assert prepared["working_size"] == [1200, 1600]
+    assert prepared["image"].shape == (1600, 1200, 3)
+
+
+def test_duplicate_photo_rejection_without_detector(tmp_path, monkeypatch):
+    monkeypatch.setenv("FLAME_ENABLE_LOCAL_UNVERIFIED_PREVIEW", "1")
+    adapter = Flame2023LocalPreviewAdapter(allow_unverified=True)
+    # Stub initialized internals so duplicate check executes without model files.
+    adapter.model = object()
+    adapter.detector = SimpleNamespace(observe=lambda rgb: {"valid": False, "face_count": 0, "problems": ["expected_exactly_one_face"]})
+    adapter.mapping = SimpleNamespace(nose=np.array([True, False, False, False, False, False]))
+    adapter.arrays = {"f": np.zeros((1, 3), dtype=np.int64), "v_template": np.zeros((1, 3))}
+    adapter.metadata = {}
+    adapter.atlas = None
+    p = tmp_path / "same.png"
+    Image.new("RGB", (200, 200), (140, 130, 120)).save(p)
+    with pytest.raises(InvalidViewError, match="aynı fotoğraf"):
+        adapter.reconstruct_subject(str(p), str(p), str(p), output_dir=tmp_path / "out")
+
+
+def test_cleanup_flame_preview_safety_and_deletion(tmp_path):
+    repo_root = Path(__file__).resolve().parents[1]
+    with pytest.raises(ValueError, match="Git repository"):
+        cleanup_preview(repo_root / "outputs", delete_all=True)
+
+    root = tmp_path / "preview-runtime"
+    (root / "outputs" / "job_a").mkdir(parents=True)
+    (root / "outputs" / "job_b").mkdir(parents=True)
+    (root / "inputs" / "job_a").mkdir(parents=True)
+    (root / "outputs" / "job_a" / "test.txt").write_text("x")
+
+    listed = cleanup_preview(root)
+    assert listed["existing_jobs"] == ["job_a", "job_b"]
+    assert listed["removed_jobs"] == []
+
+    res_one = cleanup_preview(root, job_id="job_a")
+    assert res_one["removed_jobs"] == ["job_a"]
+    assert not (root / "outputs" / "job_a").exists()
+    assert not (root / "inputs" / "job_a").exists()
+    assert (root / "outputs" / "job_b").exists()
+
+    res_all = cleanup_preview(root, delete_all=True)
+    assert res_all["removed_jobs"] == ["job_b"]
+    assert not (root / "outputs" / "job_b").exists()
+
+
+def test_real_flame_preview_api_roundtrip(tmp_path, monkeypatch):
+    pytest.importorskip("torch")
+    pytest.importorskip("mediapipe")
+    model_path = Path(os.getenv("FLAME_MODEL_PATH", Path.home() / "Models/FLAME2023/flame2023_Open.pkl"))
+    task_path = Path(os.getenv("FACE_LANDMARKER_PATH", "/tmp/face_landmarker.task"))
+    mapping_path = Path("/tmp/flame2023-private/nose-review/mapping.unverified.v1.json")
+    manifest_path = Path("/tmp/flame2023-private/manifest.json")
+    if not (model_path.is_file() and task_path.is_file() and mapping_path.is_file() and manifest_path.is_file()):
+        pytest.skip("private local FLAME preview assets missing")
+
+    manifest = json.loads(manifest_path.read_text())
+    archive_path = Path(manifest["archive_path"])
+    if not archive_path.is_file():
+        pytest.skip("London dataset archive missing")
+
+    dev_rows = [r for r in manifest["files"] if r["split"] == "development"]
+    subject = "subject_e50f9ace999f"
+    rows = {r["view"]: r for r in dev_rows if r["subject_id"] == subject}
+    if not {"front", "right_45", "left_45"} <= rows.keys():
+        pytest.skip("expected development subject missing")
+
+    monkeypatch.setenv("FLAME_ENABLE_LOCAL_UNVERIFIED_PREVIEW", "1")
+    monkeypatch.setenv("FLAME_MODEL_PATH", str(model_path))
+    monkeypatch.setenv("FACE_LANDMARKER_PATH", str(task_path))
+    monkeypatch.setenv("FLAME_PREVIEW_LANDMARK_MAPPING", str(mapping_path))
+    monkeypatch.setenv("FLAME_DEVICE", "cpu")
+    monkeypatch.setenv("FLAME_FIT_CONFIG", json.dumps({"alignment_steps": 40, "shape_steps": 80}))
+
+    with zipfile.ZipFile(archive_path) as zf:
+        files = {
+            role: (
+                f"{role}.jpg",
+                zf.read(rows[role]["zip_member"]),
+                "image/jpeg",
+            )
+            for role in ("front", "right_45", "left_45", "right_profile")
+        }
+
+    app = create_preview_app(
+        runtime_root=tmp_path / "inputs",
+        outputs_root=tmp_path / "outputs",
+    )
+    with TestClient(app) as client:
+        res = client.post("/api/v1/reconstruct", files=files, data={"consent": "true"})
+        assert res.status_code == 202
+        job_id = res.json()["job_id"]
+        job = client.get(f"/api/v1/jobs/{job_id}").json()
+        assert job["status"] == "ready", job
+        result = client.get(f"/api/v1/jobs/{job_id}/result").json()
+        assert result["capabilities"] == {
+            "editable_mesh": False,
+            "photo_projected_texture": True,
+            "nose_tools": [],
+        }
+        assert result["model"]["scale"]["mm_to_world"] is None
+        assert result["experimental"]["production_allowed"] is False
+        assert result["experimental"]["ground_truth_3d"] is False
+
+        meta_res = client.get(result["artifacts"]["metadata"]).json()
+        assert meta_res["person_conditioned"] is True
+        assert meta_res["shape_norm"] > 0.1
+        assert meta_res["texture"]["photo_fraction"] > 0.4
+        assert meta_res["nose_refinement"] == "disabled_pending_reviewed_holdout_gain"
+        assert meta_res["mesh_integrity"]["collapsed_faces"] == 0
+        assert meta_res["mesh_integrity"]["inverted_relative_to_reference"] == 0
+
+        glb_res = client.get(result["artifacts"]["baseline_glb"])
+        assert glb_res.status_code == 200
+        from geometry.export import load_editable_glb
+
+        _, mesh = load_editable_glb(io.BytesIO(glb_res.content))
+        assert len(mesh.vertices) == 29928 and len(mesh.faces) == 9976
+    assert not list((tmp_path / "inputs").glob("*"))
