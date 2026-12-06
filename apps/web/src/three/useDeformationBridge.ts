@@ -4,6 +4,7 @@ import type { ReconstructionResult } from '../types/contracts';
 import { createLocalBridge, pendingBridge, type DeformationBridge } from './DeformationBridge';
 import { createDemoRegions, DEMO_MM_TO_WORLD } from './demoHead';
 import { bindRegionMasks, MASK_NAMES } from './deform';
+import { createExperimentalPreviewBridge, type ExperimentalLandmarksJson } from './experimentalNosePreview';
 import { meshIdentity } from './fingerprint';
 import type { BaselineMesh } from './HeadViewer';
 import { templateRegionInput } from './headTemplate';
@@ -101,12 +102,30 @@ export function useDeformationBridge(
       return;
     }
     if (!result) return;
-    if (result.experimental || result.capabilities?.editable_mesh === false) {
+    if (result.experimental) {
+      const lmPath = result.artifacts?.landmarks;
+      if (!lmPath) {
+        setBridge(
+          pendingBridge(
+            result.experimental.readonly_reason ??
+              'Deneysel önizleme salt-okunurdur: burun referans noktaları yok.',
+          ),
+        );
+        return;
+      }
+      let alive = true;
+      setBridge(pendingBridge('Deneysel burun önizleme noktaları yükleniyor…'));
+      fetchOk(lmPath)
+        .then((r) => r.json() as Promise<ExperimentalLandmarksJson>)
+        .then((doc) => alive && setBridge(createExperimentalPreviewBridge(baseline, doc)))
+        .catch((e: Error) => alive && setBridge(pendingBridge('Burun önizlemesi başlatılamadı: ' + e.message)));
+      return () => {
+        alive = false;
+      };
+    }
+    if (result.capabilities?.editable_mesh === false) {
       setBridge(
-        pendingBridge(
-          result.experimental?.readonly_reason ??
-            'Deneysel önizleme salt-okunurdur: onaylı burun maskeleri yok.',
-        ),
+        pendingBridge('Model salt-okunurdur: onaylı burun maskeleri yok.'),
       );
       return;
     }

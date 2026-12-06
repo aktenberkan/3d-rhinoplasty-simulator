@@ -23,8 +23,14 @@ from services.api.adapter import AdapterUnavailable, InvalidViewError
 
 from .asset_loader import load_asset, sha256_file
 from .cameras import initialize_weak_camera, project
+from .capture_evidence import capture_evidence
 from .config import FitConfig
 from .detection import TASK_SHA256, TASK_URL, FaceDetector, load_rgb, view_problems
+from .face_contour_refinement import (
+    build_non_nasal_contour_candidates,
+    extract_reliable_face_boundary,
+    refine_non_nasal_contours,
+)
 from .fitting import fit, require_static_surface_mapping
 from .landmarks import SurfaceLandmarks
 from .mesh_export import export_checked
@@ -45,8 +51,11 @@ from .preview_segmentation import (
     resolve_requested_texture_mode,
     resolve_segmenter_model_path,
 )
+from .preview_texture_diagnostics import save_texture_diagnostics
 from .provenance import code_provenance, runtime_provenance
-from .texture_projection import bake, face_skin_mask, triangle_atlas
+from .texture_completion import complete_texture_atlas
+from .texture_projection import bake, face_skin_mask
+from .uv_atlas import connected_atlas, save_uv_diagnostics
 from .validation import mesh_integrity
 from .visibility import normals, rasterize
 
@@ -110,7 +119,7 @@ def preview_fit_config() -> FitConfig:
     defaults = dict(
         alignment_steps=100,
         shape_steps=180,
-        shape_prior=3e-4,
+        shape_prior=1e-4,
         expression_prior=3e-3,
         pose_prior=5e-5,
     )
@@ -138,14 +147,25 @@ def apply_preview_landmark_weights(visible: torch.Tensor, names: list[str]) -> t
             weighted[:, li] *= 0.7
     return weighted
 
+
+def preview_landmark_weights(visible: torch.Tensor, names: list[str], policy: str) -> torch.Tensor:
+    """Explicit isolated weighting experiments; the default robust map is unchanged."""
+    if policy == "uniform":
+        return visible.clone()
+    if policy == "phase2_experiment_e_robust_51pt":
+        return apply_preview_landmark_weights(visible, names)
+    if policy == "midpoint_robust_uniform":
+        return 0.5 * (apply_preview_landmark_weights(visible, names) + visible)
+    raise ValueError("unsupported_preview_landmark_weighting_policy")
+
 SCALE = dict(unit="mm_estimated", mm_to_world=None, source="pending_calibration")
 
 ROLE_LABELS_TR = {
     "front": "Ön (0°)",
     "right_45": "Sağ Çapraz (+45°)",
     "left_45": "Sol Çapraz (-45°)",
-    "right_profile": "Sağ Profil (+90°)",
-    "left_profile": "Sol Profil (-90°)",
+    "right_profile": "Sağ Profil Desteği (+70–80°)",
+    "left_profile": "Sol Profil Desteği (-70–80°)",
 }
 
 PROBLEM_MESSAGES_TR = {
@@ -206,6 +226,16 @@ def prepare_image(path: str | Path, max_side: int = MAX_WORKING_SIDE) -> dict:
     """Load EXIF-normalized RGB image and proportionally resize large uploads."""
     source_path = Path(path)
     digest = sha256_file(source_path)
+    with Image.open(source_path) as source_image:
+        encoded_size = list(source_image.size)
+        exif = source_image.getexif()
+        orientation = int(exif.get(274, 1))
+        camera_tags = dict(exif)
+        camera_tags.update(exif.get_ifd(34665))
+        camera_exif = {name: str(camera_tags[tag]) for tag, name in (
+            (271, "make"), (272, "model"), (306, "timestamp"),
+            (37386, "focal_length"), (41989, "focal_length_35mm"), (42036, "lens_model"),
+        ) if tag in camera_tags}
     rgb = load_rgb(source_path)
     original_h, original_w = rgb.shape[:2]
     largest = max(original_h, original_w)
@@ -219,6 +249,16 @@ def prepare_image(path: str | Path, max_side: int = MAX_WORKING_SIDE) -> dict:
         image_sha256=digest,
         original_size=[int(original_w), int(original_h)],
         working_size=[int(rgb.shape[1]), int(rgb.shape[0])],
+        encoded_size=encoded_size,
+        exif_orientation=orientation,
+        camera_exif=camera_exif,
+        coordinate_transform=dict(
+            source_frame="exif_transposed_pixels", target_frame="working_pixels",
+            exif_transpose_count=1, crop_offset=[0, 0],
+            matrix=[[rgb.shape[1] / original_w, 0, 0], [0, rgb.shape[0] / original_h, 0], [0, 0, 1]],
+            inverse=[[original_w / rgb.shape[1], 0, 0], [0, original_h / rgb.shape[0], 0], [0, 0, 1]],
+            pixel_convention="continuous_image_edges; pixel_center=i+0.5",
+        ),
     )
 
 
@@ -284,6 +324,14 @@ def estimate_preview_visibility(
     return visible.astype(float)
 
 
+class PreviewViewRejected(InvalidViewError):
+    """Local preview error with redacted per-role states, never image observations."""
+
+    def __init__(self, message, view_states):
+        super().__init__(message)
+        self.preview_view_states = view_states
+
+
 class Flame2023LocalPreviewAdapter:
     """Local-only experimental preview adapter with explicit unverified guard."""
 
@@ -299,7 +347,13 @@ class Flame2023LocalPreviewAdapter:
         segmenter_model_path: str | Path | None = None,
         camera_model: str | None = None,
         staged_nasal_refine: bool | None = None,
+        contour_refine: bool | None = None,
+        texture_completion: bool | None = None,
+        landmark_weighting_policy: str = "phase2_experiment_e_robust_51pt",
     ):
+        if landmark_weighting_policy not in {"phase2_experiment_e_robust_51pt", "uniform", "midpoint_robust_uniform"}:
+            raise ValueError("unsupported_preview_landmark_weighting_policy")
+        self.landmark_weighting_policy = landmark_weighting_policy
         self.allow_unverified = allow_unverified
         self.mapping_path = mapping_path
         self.task_path = task_path
@@ -309,6 +363,8 @@ class Flame2023LocalPreviewAdapter:
         self.segmenter_model_path = segmenter_model_path
         self.requested_camera_model = camera_model
         self.requested_staged_nasal_refine = staged_nasal_refine
+        self.requested_contour_refine = contour_refine
+        self.requested_texture_completion = texture_completion
         self.model: FlameModel | None = None
         self.detector: FaceDetector | None = None
         self.segmenter: VerifiedSelfieMulticlassSegmenter | None = None
@@ -317,10 +373,14 @@ class Flame2023LocalPreviewAdapter:
         self.texture_fallback_reason: str | None = None
         self.active_camera_model: str = "weak_perspective"
         self.staged_nasal_refine_enabled: bool = False
+        self.contour_refine_enabled: bool = False
+        self.texture_completion_enabled: bool = False
+        self.contour_candidates: dict | None = None
         self.face_regions: np.ndarray | None = None
         self.mapping: SurfaceLandmarks | None = None
         self.arrays: dict | None = None
         self.metadata: dict | None = None
+        self.mapping_file_name: str | None = None
         self.mapping_sha256: str | None = None
         self.atlas = None
 
@@ -337,6 +397,12 @@ class Flame2023LocalPreviewAdapter:
         staged_env = os.getenv("FLAME_PREVIEW_STAGED_NASAL_REFINE", "0") == "1"
         staged_refine = bool(
             staged_env if self.requested_staged_nasal_refine is None else self.requested_staged_nasal_refine
+        )
+        contour_env = os.getenv("FLAME_PREVIEW_CONTOUR_REFINE", "1") == "1"
+        contour_refine = bool(contour_env if self.requested_contour_refine is None else self.requested_contour_refine)
+        tex_comp_env = os.getenv("FLAME_PREVIEW_TEXTURE_COMPLETION", "1") == "1"
+        tex_completion = bool(
+            tex_comp_env if self.requested_texture_completion is None else self.requested_texture_completion
         )
 
         task_file = Path(self.task_path or os.getenv("FACE_LANDMARKER_PATH", DEFAULT_LANDMARKER_TASK)).expanduser()
@@ -391,11 +457,19 @@ class Flame2023LocalPreviewAdapter:
             if segmenter is not None:
                 segmenter.close()
             raise AdapterUnavailable(f"flame_preview_initialization_failed:{exc}") from exc
-        self.atlas = triangle_atlas(arrays["f"])
+        atlas_env = os.getenv("FLAME_PREVIEW_ATLAS_SIZE", "2048").strip()
+        target_atlas = int(atlas_env) if atlas_env else 2048
+        self.atlas, self.atlas_report, self.atlas_face_chart = connected_atlas(
+            arrays["v_template"], arrays["f"], size=target_atlas
+        )
         self.face_regions = flame_surface_regions(arrays["v_template"], arrays["f"])
+        self.contour_candidates = build_non_nasal_contour_candidates(
+            arrays["v_template"], arrays["f"], self.face_regions, mapping
+        )
         self.arrays = arrays
         self.metadata = meta
         self.mapping = mapping
+        self.mapping_file_name = mapping_file.name
         self.mapping_sha256 = sha256_file(mapping_file)
         self.model = model
         self.detector = detector
@@ -405,6 +479,8 @@ class Flame2023LocalPreviewAdapter:
         self.texture_fallback_reason = fallback_reason
         self.active_camera_model = cam_mode
         self.staged_nasal_refine_enabled = staged_refine
+        self.contour_refine_enabled = contour_refine
+        self.texture_completion_enabled = tex_completion
 
     def close(self):
         if self.detector is not None:
@@ -426,6 +502,8 @@ class Flame2023LocalPreviewAdapter:
         output_dir=None,
         progress=None,
     ):
+        if video_path is not None:
+            raise InvalidViewError("Video bu önizlemede desteklenmiyor / Video is unsupported; upload photos.")
         start = time.perf_counter()
         self._initialize()
         timings = {"model_init_ms": (time.perf_counter() - start) * 1000}
@@ -450,6 +528,23 @@ class Flame2023LocalPreviewAdapter:
         views: list[dict] = []
         skipped: dict[str, dict] = {}
         view_validations: dict[str, dict] = {}
+
+        def required_view_error(role, issues, message):
+            validations = dict(view_validations)
+            validations[role] = dict(accepted=False, issues=list(issues))
+            hints = dict(skipped)
+            hints[role] = dict(message=message)
+            # The request is rejected before remaining views are evaluated. Do
+            # not claim those photos were detected, accepted, or used in fitting.
+            provided = {r for r, path in roles.items() if path is not None}
+            for remaining in provided - validations.keys():
+                validations[remaining] = dict(accepted=False, issues=["not_evaluated_due_to_required_view_failure"])
+                hints[remaining] = dict(message="Önce reddedilen zorunlu fotoğrafı düzeltin; bu açı henüz değerlendirilmedi.")
+            states = capture_evidence(provided, validations, hints)["view_states"]
+            # Failure payloads contain no hashes, camera/landmark arrays or paths.
+            redacted = {r: {k: v for k, v in row.items() if k in {"state", "issues", "hint"}}
+                        for r, row in states.items()}
+            return PreviewViewRejected(message, redacted)
         nose_mask = self.mapping.nose
         face_mask = ~nose_mask
 
@@ -478,7 +573,8 @@ class Flame2023LocalPreviewAdapter:
             if digest in seen_hashes:
                 other = seen_hashes[digest]
                 if role in required_roles or other in required_roles:
-                    raise InvalidViewError(
+                    raise required_view_error(
+                        role, ["duplicate_image"],
                         f"{ROLE_LABELS_TR[role]} ve {ROLE_LABELS_TR[other]} için aynı fotoğraf yüklenmiş. "
                         "Her açı için farklı bir fotoğraf yükleyin."
                     )
@@ -521,7 +617,7 @@ class Flame2023LocalPreviewAdapter:
             if issues:
                 msg = _describe_view_issues(role, issues, obs)
                 if role in required_roles:
-                    raise InvalidViewError(msg)
+                    raise required_view_error(role, issues, msg)
                 skipped[role] = {"issues": issues, "message": msg}
                 view_validations[role] = {
                     "accepted": False,
@@ -543,7 +639,7 @@ class Flame2023LocalPreviewAdapter:
                 issues = ["camera_initialization_failed"]
                 msg = _describe_view_issues(role, issues, obs)
                 if role in required_roles:
-                    raise InvalidViewError(msg) from exc
+                    raise required_view_error(role, issues, msg) from exc
                 skipped[role] = {"issues": issues, "message": msg}
                 view_validations[role] = {"accepted": False, "issues": issues}
                 continue
@@ -555,7 +651,7 @@ class Flame2023LocalPreviewAdapter:
             if issues:
                 msg = _describe_view_issues(role, issues, obs)
                 if role in required_roles:
-                    raise InvalidViewError(msg)
+                    raise required_view_error(role, issues, msg)
                 skipped[role] = {"issues": issues, "message": msg}
                 view_validations[role] = {"accepted": False, "issues": issues}
                 continue
@@ -564,7 +660,8 @@ class Flame2023LocalPreviewAdapter:
             crop_width_norm = float(obs["crop_size"][0]) / norm_extent
             if not np.isfinite(iod_norm) or iod_norm <= 0 or iod_norm < 0.12 * crop_width_norm:
                 if role in required_roles:
-                    raise InvalidViewError(_describe_view_issues(role, ["foreshortened_eye_distance"], obs))
+                    raise required_view_error(role, ["foreshortened_eye_distance"],
+                                              _describe_view_issues(role, ["foreshortened_eye_distance"], obs))
                 normalizer_value = None
                 normalizer_source = "front_iod_fallback"
             else:
@@ -603,7 +700,8 @@ class Flame2023LocalPreviewAdapter:
 
         front_view = next((v for v in views if v["name"] == "front"), None)
         if front_view is None or front_view["iod"] is None or front_view["iod"] < 0.08:
-            raise InvalidViewError("Ön (0°) fotoğrafta iki göz arası mesafe güvenilir şekilde ölçülemedi.")
+            raise required_view_error("front", ["foreshortened_eye_distance"],
+                                      "Ön (0°) fotoğrafta iki göz arası mesafe güvenilir şekilde ölçülemedi.")
         front_iod = float(front_view["iod"])
         for v in views:
             if v["iod"] is None:
@@ -616,8 +714,8 @@ class Flame2023LocalPreviewAdapter:
             return torch.as_tensor(np.asarray(value), dtype=torch.float32, device=device)
 
         target = tensor([v["xy_norm"][self.mapping.detector_indices] for v in views])
-        visible = apply_preview_landmark_weights(
-            tensor([v["visible"] for v in views]), self.mapping.names
+        visible = preview_landmark_weights(
+            tensor([v["visible"] for v in views]), self.mapping.names, self.landmark_weighting_policy
         )
         normalizer = tensor([v["iod"] for v in views])
         yaw = [float(v["observation"]["validated_yaw_deg"]) for v in views]
@@ -675,6 +773,74 @@ class Flame2023LocalPreviewAdapter:
         if device.type == "cuda":
             torch.cuda.synchronize()
         timings["multiview_fit_ms"] = (time.perf_counter() - t) * 1000
+
+        view_probs = [self.segmenter.probabilities(v["image"]) for v in views] if self.segmenter is not None else [None] * len(views)
+        t_contour = time.perf_counter()
+        if (
+            self.contour_refine_enabled
+            and self.active_camera_model == "weak_perspective"
+            and self.segmenter is not None
+            and self.contour_candidates is not None
+        ):
+            boundary_obs = [
+                extract_reliable_face_boundary(
+                    v["image"].shape[:2],
+                    v["mp_landmarks"],
+                    probs,
+                    yaw_deg=float(v["observation"]["validated_yaw_deg"]),
+                    normalizer=float(v["iod"]),
+                    norm_extent=float(v["norm_extent"]),
+                )
+                for v, probs in zip(views, view_probs)
+            ]
+            params, contour_report = refine_non_nasal_contours(
+                self.model,
+                self.mapping,
+                params,
+                target,
+                visible,
+                normalizer,
+                boundary_obs,
+                [float(v["norm_extent"]) for v in views],
+                self.contour_candidates,
+                cfg,
+                contour_weight=0.30,
+                nose_preserve_weight=20.0,
+                jaw_twist_weight=0.010,
+                proj_fn=proj_fn,
+            )
+            # Small identity-only second stage: nuisance cameras, expression and
+            # jaw cannot absorb permanent shape differences. Retain the accepted
+            # contour fit unless landmarks improve without losing silhouette/nose.
+            identity_candidate, identity_report = refine_non_nasal_contours(
+                self.model, self.mapping, params, target, visible, normalizer,
+                boundary_obs, [float(v["norm_extent"]) for v in views],
+                self.contour_candidates, cfg, steps=60, lr=0.001,
+                contour_weight=0.03, nose_preserve_weight=2000.0,
+                jaw_twist_weight=0.010, proj_fn=proj_fn, freeze_nuisance=True,
+            )
+            before_c = identity_report.get("before_contour", {}).get("mean_symmetric_iod")
+            after_c = identity_report.get("after_contour", {}).get("mean_symmetric_iod")
+            accepted = bool(
+                before_c is not None and after_c is not None
+                and after_c <= before_c * 1.03
+                and identity_report["face_nme_after"] < identity_report["face_nme_before"]
+                and identity_report["nose_canon_max_drift_rel"] <= 0.001
+                and identity_report["nose_projection_max_drift_working_px"] <= 0.25
+            )
+            identity_report["accepted"] = accepted
+            identity_report["gate"] = "face_landmarks_improve; contour<=1.03x; nose_max_drift<=0.001; nasal_projection_drift<=0.25_working_px"
+            contour_report["identity_only_stage"] = identity_report
+            if accepted:
+                params = identity_candidate
+        else:
+            contour_report = {
+                "enabled": False,
+                "applied": False,
+                "reason": "disabled_or_segmenter_unavailable",
+            }
+        timings["contour_refine_ms"] = (time.perf_counter() - t_contour) * 1000
+
         if float(params.identity.norm()) <= 1e-6:
             raise ValueError("person_conditioning_failed_neutral_template")
 
@@ -706,26 +872,32 @@ class Flame2023LocalPreviewAdapter:
 
         t = time.perf_counter()
         uv, faces, source, size = self.atlas
+        save_uv_diagnostics(out, self.atlas, self.atlas_report, self.atlas_face_chart)
+        need_diag = bool(capture_enabled or self.texture_completion_enabled)
         if self.active_texture_mode == "hybrid_fullhead":
             if self.segmenter is None:
                 raise RuntimeError("hybrid_fullhead_segmenter_uninitialized")
             texture_views = []
             for i, v in enumerate(views):
-                probs = self.segmenter.probabilities(v["image"])
+                probs = view_probs[i]
+                assert probs is not None
                 region_masks = compose_hybrid_region_masks(v["image"].shape[:2], v["mp_landmarks"], probs)
                 texture_views.append(
                     dict(
                         name=v["name"],
                         image=v["image"],
+                        source_image=load_rgb(roles[v["name"]]),
                         vertices=posed_np[i],
                         projected=np.column_stack((xy_proj_norm[i] * v["norm_extent"], posed_np[i, :, 2])),
                         region_masks=region_masks,
+                        selfie_probs=probs,
+                        sharpness=float(v["observation"]["sharpness"]),
                         weight=PREVIEW_FULLHEAD_VIEW_WEIGHTS.get(v["name"], 1.0),
                     )
                 )
             if progress is not None:
                 progress("texturing")
-            texture, coverage = bake(
+            baked = bake(
                 self.arrays["f"],
                 uv,
                 faces,
@@ -733,27 +905,31 @@ class Flame2023LocalPreviewAdapter:
                 texture_views,
                 normal_power=PREVIEW_FULLHEAD_NORMAL_POWER,
                 min_normal_z=PREVIEW_FULLHEAD_MIN_NORMAL_Z,
-                dominant_ratio=PREVIEW_FULLHEAD_DOMINANT_RATIO,
+                dominant_ratio=None,
                 face_regions=self.face_regions,
+                return_diagnostics=need_diag,
                 photometric_max_rgb_diff=PREVIEW_FULLHEAD_PHOTOMETRIC_MAX_DIFF,
+                harmonize=True,
             )
         else:
             texture_views = [
                 dict(
                     name=v["name"],
                     image=v["image"],
+                    source_image=load_rgb(roles[v["name"]]),
                     vertices=posed_np[i],
                     projected=np.column_stack((xy_proj_norm[i] * v["norm_extent"], posed_np[i, :, 2])),
                     mask=face_skin_mask(
                         v["image"].shape[:2], v["mp_landmarks"], erode_fraction=0.012, feather_fraction=0.03
                     ),
+                    sharpness=float(v["observation"]["sharpness"]),
                     weight=PREVIEW_VIEW_WEIGHTS.get(v["name"], 1.0),
                 )
                 for i, v in enumerate(views)
             ]
             if progress is not None:
                 progress("texturing")
-            texture, coverage = bake(
+            baked = bake(
                 self.arrays["f"],
                 uv,
                 faces,
@@ -761,12 +937,70 @@ class Flame2023LocalPreviewAdapter:
                 texture_views,
                 normal_power=PREVIEW_NORMAL_POWER,
                 min_normal_z=PREVIEW_MIN_NORMAL_Z,
-                dominant_ratio=PREVIEW_DOMINANT_RATIO,
+                dominant_ratio=None,
                 face_regions=self.face_regions,
+                return_diagnostics=need_diag,
+                harmonize=True,
             )
+        texture, coverage = baked[:2]
+        if capture_enabled:
+            save_texture_diagnostics(out, size, baked[2])
         if coverage["photo_fraction"] <= 0:
             raise ValueError("photo_texture_empty")
         timings["texture_ms"] = (time.perf_counter() - t) * 1000
+
+        t_comp = time.perf_counter()
+        completed_tex_name: str | None = None
+        provenance_name: str | None = None
+        coverage_name: str | None = None
+        coverage["atlas_dimensions"] = [int(size), int(size)]
+        coverage["source_image_dimensions"] = {
+            r: prepared_images[r]["original_size"] for r in prepared_images
+        }
+        coverage["resampling_method"] = f"native_{size}_connected_chart_atlas_bilinear_original_source_sampling"
+        coverage["uv_atlas"] = self.atlas_report
+        texture_completion_meta = {
+            "enabled": False,
+            "synthetic_texture": False,
+            "texture_provenance": "observed_only",
+            "atlas_dimensions": [int(size), int(size)],
+        }
+        if self.texture_completion_enabled:
+            comp = complete_texture_atlas(
+                texture,
+                self.arrays["f"],
+                canonical,
+                uv,
+                faces,
+                self.face_regions,
+                texture_views,
+                baked[2],
+                enable_synthetic_completion=True,
+            )
+            completed_tex_name = "albedo_completed_UNVERIFIED.png"
+            provenance_name = "texture_provenance_UNVERIFIED.png"
+            coverage_name = "texture_coverage_UNVERIFIED.png"
+            Image.fromarray(comp["completed_atlas"]).save(out / completed_tex_name)
+            Image.fromarray(comp["provenance_image"]).save(out / provenance_name)
+            Image.fromarray(comp["coverage_image"]).save(out / coverage_name)
+            summary = comp["summary"]
+            coverage.update(
+                observed_fraction=summary["observed_fraction"],
+                alternate_view_fraction=summary["alternate_view_fraction"],
+                synthetic_fraction=summary["synthetic_fraction"],
+                unobserved_fraction=summary["unobserved_fraction"],
+                region_breakdown=summary["region_breakdown"],
+            )
+            texture_completion_meta = dict(
+                summary,
+                atlas_dimensions=[int(size), int(size)],
+                source_image_dimensions=coverage["source_image_dimensions"],
+                resampling_method=coverage["resampling_method"],
+                completed_atlas=completed_tex_name,
+                provenance_map=provenance_name,
+                coverage_map=coverage_name,
+            )
+        timings["texture_completion_ms"] = (time.perf_counter() - t_comp) * 1000
 
         t = time.perf_counter()
         glb_name = "flame_experimental_UNVERIFIED.glb"
@@ -839,11 +1073,18 @@ class Flame2023LocalPreviewAdapter:
             ),
             license_status="CC-BY-4.0 Open model; original decoder",
             coordinate_system=FRAME,
+            effective_mapping_file=self.mapping_file_name,
             mapping_sha256=self.mapping_sha256,
+            mapping_point_count=len(self.mapping.names),
             mapping_protocol=self.mapping.document.get("protocol_version"),
             mapping_review_status="unverified",
-            landmark_weighting_policy="phase2_experiment_e_robust_51pt",
-            landmark_weight_tiers=LANDMARK_WEIGHT_TIERS,
+            effective_fit_config=fit_report.get("config"),
+            contour_refinement=contour_report,
+            texture_completion=texture_completion_meta,
+            landmark_weighting_policy=self.landmark_weighting_policy,
+            landmark_weight_tiers=(LANDMARK_WEIGHT_TIERS if self.landmark_weighting_policy == "phase2_experiment_e_robust_51pt"
+                                   else dict(base_robust_tiers=LANDMARK_WEIGHT_TIERS,
+                                             uniform_mix=0.5 if self.landmark_weighting_policy == "midpoint_robust_uniform" else 1.0)),
             camera_model=self.active_camera_model,
             camera_metadata=camera_meta,
             staged_nasal_refinement=staged_report,
@@ -862,6 +1103,9 @@ class Flame2023LocalPreviewAdapter:
             ),
             ear_class_note=SELFIE_SEGMENTER_METADATA["ear_class_note"],
             visibility_policy="unreviewed_template_raster_self_occlusion_only",
+            **capture_evidence({r for r, path in roles.items() if path is not None}, view_validations, skipped),
+            source_image_manifest={r: {k: val for k, val in prepared.items() if k != "image"}
+                                   for r, prepared in prepared_images.items()},
             source_views=[v["name"] for v in views],
             geometry_views=[v["name"] for v in views],
             profile_views_used=profile_used,
@@ -881,6 +1125,7 @@ class Flame2023LocalPreviewAdapter:
             nose_tools_disabled_reason=(
                 "Anatomik eşleme, burun ROI maskeleri ve milimetre ölçeği henüz insan onayından geçmedi."
             ),
+            texture_sampling="original_exif_transposed_rgb; working_frame_visibility_and_semantics; pixel_center_resize_transform",
             texture=coverage,
             mesh=mesh_meta,
             mesh_integrity=integrity,
@@ -925,12 +1170,19 @@ class Flame2023LocalPreviewAdapter:
                 production_allowed=False,
             ),
         )
+        artifacts = dict(
+            baseline_glb=glb_name,
+            metadata="reconstruction_metadata.json",
+            landmarks=lm_name,
+            texture=tex_name,
+        )
+        if completed_tex_name is not None:
+            artifacts["texture_completed"] = completed_tex_name
+        if provenance_name is not None:
+            artifacts["texture_provenance"] = provenance_name
+        if coverage_name is not None:
+            artifacts["texture_coverage"] = coverage_name
         return dict(
             model=model,
-            artifacts=dict(
-                baseline_glb=glb_name,
-                metadata="reconstruction_metadata.json",
-                landmarks=lm_name,
-                texture=tex_name,
-            ),
+            artifacts=artifacts,
         )

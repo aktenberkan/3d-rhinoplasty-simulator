@@ -4,6 +4,25 @@ Photo-based, editable 3D head reconstruction and nose-shape simulation MVP for t
 
 > **Scope warning:** This is a visualisation prototype, not a medical device, diagnosis, surgical plan, or guarantee of a real surgical outcome. Never present estimated geometry or scale as clinically accurate.
 
+## Approved local hackathon demo
+
+**GDG Diriliş · Berkan Akten.** The current working real-photo demo uses the
+isolated FLAME preview API and React/Three.js UI. After installing the isolated
+FLAME requirements and supplying the verified local assets listed in the
+[local preview guide](docs/flame-local-preview.md), start it from the repository root:
+
+```bash
+./scripts/start_flame_preview.sh
+```
+
+Open `http://localhost:5173`. Three required photos produce a connected-UV,
+2048×2048 textured head with observed/completed texture views, six experimental
+nose controls, Undo/Reset, before/after comparison, and GLB/JSON export. Preview
+controls use normalized units; physical millimetre calibration and anatomical
+mapping review remain pending. `production_allowed=false` remains enforced.
+Photos, model weights and generated personal artifacts are local-only and are
+not included in this repository. The launcher binds the API and UI to loopback.
+
 ## Project objective
 
 Build a working pipeline that:

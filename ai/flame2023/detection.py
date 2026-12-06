@@ -38,7 +38,15 @@ def view_problems(role, yaw, sharpness, crop_width, face_count):
 
 
 class FaceDetector:
-    def __init__(self, task_path):
+    def __init__(self, task_path, *, min_detection_confidence=0.5, min_presence_confidence=0.5):
+        for value in (min_detection_confidence, min_presence_confidence):
+            if (
+                isinstance(value, bool)
+                or not isinstance(value, (int, float))
+                or not np.isfinite(value)
+                or not 0 < value <= 1
+            ):
+                raise ValueError("detector_confidence_must_be_in_0_1")
         import mediapipe as mp
 
         path = Path(task_path).expanduser()
@@ -54,8 +62,8 @@ class FaceDetector:
             running_mode=mp.tasks.vision.RunningMode.IMAGE,
             num_faces=2,
             output_facial_transformation_matrixes=True,
-            min_face_detection_confidence=0.5,
-            min_face_presence_confidence=0.5,
+            min_face_detection_confidence=min_detection_confidence,
+            min_face_presence_confidence=min_presence_confidence,
         )
         self.runner = mp.tasks.vision.FaceLandmarker.create_from_options(options)
 

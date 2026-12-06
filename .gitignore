@@ -91,3 +91,10 @@ private-data/
 *.npy
 *.pt
 *.pth
+
+# Local London dataset copy supplied for research; archive/cache remain private.
+/docs/data/Yakin_Kadraj_Yuz_Fotograflari_London/
+
+# Local agent task briefs; preserve on disk, outside the release source.
+/ANTIGRAVITY_HACKATHON_GOAL_FACE_CONTOUR_TEXTURE_FINISH.txt
+/CODEX_MASTER_GOAL_PERSONALIZED_FLAME_FACE_RECONSTRUCTION.txt

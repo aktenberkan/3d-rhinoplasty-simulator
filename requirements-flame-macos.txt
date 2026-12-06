@@ -56,3 +56,4 @@ typing-extensions==4.16.0
 typing-inspection==0.4.2
 tzdata==2026.6
 uvicorn==0.39.0
+xatlas==0.0.11

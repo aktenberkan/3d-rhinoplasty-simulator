@@ -110,9 +110,10 @@ export function ExportModal({
   deformError: string | null;
   safetyReport: DeformReport | null;
 }) {
-  const { result, params } = useSimulation();
+  const { result, params, textureView } = useSimulation();
   const [orig, setOrig] = useState<GlbState>({ busy: false });
   const [mod, setMod] = useState<GlbState>({ busy: false });
+  const [completed, setCompleted] = useState<GlbState>({ busy: false });
   const demo = source?.kind === 'demo' || source?.kind === 'template';
   const localName = source?.kind === 'template' ? 'Şablon model' : 'Demo model';
   const prefix = source?.kind === 'template' ? 'head_template_' : demo ? 'demo_model_' : '';
@@ -136,11 +137,28 @@ export function ExportModal({
     setMod({ busy: true });
     try {
       const positions = afterPositions ?? (source.geometry.attributes.position.array as Float32Array);
-      const out = await exportModifiedGlb(source, positions);
-      downloadBytes(out.bytes, prefix + 'modified.glb');
+      const textureUrl = textureView === 'completed' && result?.artifacts?.texture_completed
+        ? fileUrl(result.artifacts.texture_completed) : undefined;
+      const out = await exportModifiedGlb(source, positions, textureUrl);
+      const outName = isExperimental ? 'flame_experimental_edited_UNVERIFIED.glb' : prefix + 'modified.glb';
+      downloadBytes(out.bytes, outName);
       setMod({ busy: false, note: 'Yeniden açılıp doğrulandı • SHA-256 ' + out.sha256.slice(0, 16) + '…' });
     } catch (e) {
       setMod({ busy: false, error: (e as Error).message });
+    }
+  };
+
+  const downloadCompleted = async () => {
+    if (!source || !result?.artifacts?.texture_completed) return;
+    setCompleted({ busy: true });
+    try {
+      const out = await exportModifiedGlb(source,
+        source.geometry.attributes.position.array as Float32Array,
+        fileUrl(result.artifacts.texture_completed));
+      downloadBytes(out.bytes, 'flame_experimental_completed_UNVERIFIED.glb');
+      setCompleted({ busy: false, note: 'Tamamlanmış doku gömülü; yeniden açılıp doğrulandı.' });
+    } catch (e) {
+      setCompleted({ busy: false, error: (e as Error).message });
     }
   };
 
@@ -153,14 +171,18 @@ export function ExportModal({
 
   if (!open) return null;
   const isExperimental = Boolean(result?.experimental);
+  const expNormalized = bridge.source === 'experimental_preview';
   const model = result?.model;
   const artifacts = result?.artifacts ?? {};
-  const modifications = buildModifications(model, params, new Date().toISOString(), templateMm);
+  const modifications = {
+    ...buildModifications(model, params, new Date().toISOString(), templateMm),
+    ...(expNormalized ? { unit_mode: 'normalized_preview_units' } : {}),
+  };
   const code = modifications.subject_id;
   const noRealModel = API_MODE === 'mock' ? 'Demo modelde doku GLB içine gömülü; ayrı PNG yok.' : 'Sonuçta bu dosya yok.';
   const modBlock = !source
     ? 'Model yüklenmedi.'
-    : isExperimental
+    : isExperimental && !expNormalized
       ? result!.experimental!.readonly_reason
       : !bridge.available
         ? 'Burun maskeleri bağlanmadı: ' + bridge.reason
@@ -202,16 +224,29 @@ export function ExportModal({
               <Download aria-hidden /> GLB
             </button>
             <FileLink label="OBJ" why="OBJ dönüşümü sonraki adımda eklenecek." />
+            {result?.artifacts?.texture_completed && <>
+              <button className="dl-btn" onClick={downloadCompleted} disabled={!source || completed.busy}>
+                <Download aria-hidden /> Tamamlanmış GLB
+              </button>
+              {(completed.note || completed.error) && <Status state={completed} idle="" />}
+            </>}
           </Row>
           <Row
-            title={demo ? `Düzenlenmiş Model (${localName})` : 'Düzenlenmiş 3D Kafa Modeli'}
-            chip={prefix + 'modified.glb'}
+            title={demo ? `Düzenlenmiş Model (${localName})` : expNormalized ? 'Düzenlenmiş Deneysel Model (Normalize)' : 'Düzenlenmiş 3D Kafa Modeli'}
+            chip={expNormalized ? 'flame_experimental_edited_UNVERIFIED.glb' : prefix + 'modified.glb'}
             desc={
               modBlock ? (
                 <span className="why">{modBlock}</span>
               ) : (
                 <>
-                  <Status state={mod} idle="Güvenlik motorunun kabul ettiği geometri; nominal talep gerçekleşmiş ölçüm değildir" />
+                  <Status
+                    state={mod}
+                    idle={
+                      expNormalized
+                        ? `Normalize deneysel burun önizleme geometrisi (mm_to_world=null) · ${textureView === 'completed' ? 'tamamlanmış' : 'gözlenen'} doku gömülü`
+                        : 'Güvenlik motorunun kabul ettiği geometri; nominal talep gerçekleşmiş ölçüm değildir'
+                    }
+                  />
                   {attenuated && (
                     <span className="why">
                       Mesh güvenliği için istenen değişiklik azaltıldı ({attenuated}); GLB, modelde gösterilen azaltılmış hâli içerir.
@@ -226,9 +261,24 @@ export function ExportModal({
             </button>
             <FileLink label="OBJ" why="OBJ dönüşümü sonraki adımda eklenecek." />
           </Row>
-          <Row title="Fotoğraf Dokusu" chip={isExperimental ? 'albedo_UNVERIFIED.png' : 'albedo.png'} desc="OBJ ile birlikte kullanılan UV ten dokusu">
+          <Row title="Fotoğraf Dokusu (Gözlenen)" chip={isExperimental ? 'albedo_UNVERIFIED.png' : 'albedo.png'} desc="Gözlenen fotoğraf UV ten dokusu">
             <FileLink href={artifacts.texture} label="PNG İndir" icon={ImageIcon} why={noRealModel} />
           </Row>
+          {artifacts.texture_completed && (
+            <Row title="Tamamlanmış Önizleme Dokusu" chip="albedo_completed_UNVERIFIED.png" desc="Gözlenen pikseller + sentetik baş/boyun tamamlama (görsel yaklaşım)">
+              <FileLink href={artifacts.texture_completed} label="PNG İndir" icon={ImageIcon} why={noRealModel} />
+            </Row>
+          )}
+          {artifacts.texture_provenance && (
+            <Row title="Doku Kaynak / Köken Haritası" chip="texture_provenance_UNVERIFIED.png" desc="Gözlenen, alternatif açı, sentetik ve gözlenmeyen pikseller">
+              <FileLink href={artifacts.texture_provenance} label="PNG İndir" icon={ImageIcon} why={noRealModel} />
+            </Row>
+          )}
+          {artifacts.texture_coverage && (
+            <Row title="Doku Kapsam ve Hata Haritası" chip="texture_coverage_UNVERIFIED.png" desc="UV üçgen kapsam ve 7 sınıflı tanılama haritası">
+              <FileLink href={artifacts.texture_coverage} label="PNG İndir" icon={ImageIcon} why={noRealModel} />
+            </Row>
+          )}
           {isExperimental && (
             <Row
               title="Deneysel Önizleme Metaverisi (Yerel)"
@@ -250,7 +300,7 @@ export function ExportModal({
               </>
             }
           >
-            <button className="dl-btn" disabled={!!modBlock} title={modBlock ?? undefined} onClick={() => downloadJson(buildModifications(model, params, new Date().toISOString(), templateMm), 'modifications.json')}>
+            <button className="dl-btn" disabled={!!modBlock} title={modBlock ?? undefined} onClick={() => downloadJson(modifications, 'modifications.json')}>
               <Code aria-hidden /> JSON İndir
             </button>
           </Row>

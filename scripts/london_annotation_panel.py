@@ -8,7 +8,7 @@ from pathlib import Path
 
 from scripts.inspect_london_face_set import private_output, verify_manifest_archive
 
-HTML = r"""<!doctype html><meta charset="utf-8"><title>Private 2D nasal annotation</title>
+HTML = r"""<!doctype html><meta charset="utf-8"><title>Private 2D nasal annotation</title><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'none'">
 <style>body{font:16px system-ui;background:#15191f;color:#eee;margin:24px}canvas{cursor:crosshair}button,input,select{padding:8px;margin:4px}aside{display:inline-block;width:340px;vertical-align:top}pre{white-space:pre-wrap}</style>
 <h1>Private London 2D annotation — unverified until reviewer approval</h1>
 <p>No 3D ground truth. Mark only visible anatomy; invisible landmarks must remain visible=false. Coordinates are original-image pixels. No point is visible or approved by default. Face anchors allow profile fitting; hidden eye corners must remain invisible.</p>
@@ -18,7 +18,7 @@ HTML = r"""<!doctype html><meta charset="utf-8"><title>Private 2D nasal annotati
 <label><input id="approve" type="checkbox">I reviewed points, hidden visibility and view roles; exactly one face is present in each reviewed view</label>
 <button id="save">Save versioned annotation</button><pre id="status"></pre></aside>
 <script>
-const data=DATA, names=['nasion','pronasale','subnasale','alare_left','alare_right','columella','dorsum_25','dorsum_50','dorsum_75','rhinion','alar_facial_left','alar_facial_right','rim_left_1','rim_left_2','rim_right_1','rim_right_2','eye_outer_right','eye_inner_right','eye_outer_left','eye_inner_left','mouth_right','mouth_left','chin'];
+const data=DATA, names=POINT_NAMES;
 const canvas=document.getElementById('canvas'),ctx=canvas.getContext('2d'),select=document.getElementById('point'),rows={};let role=Object.keys(data.views)[0],image=new Image();
 for(const n of names){let option=document.createElement('option');option.textContent=n;select.append(option)}
 for(const v in data.views){rows[v]=Object.fromEntries(names.map(n=>[n,{xy:null,visible:false,review_status:'unverified'}]));let b=document.createElement('button');b.textContent=v;b.onclick=()=>{role=v;load()};document.getElementById('views').append(b)}
@@ -35,12 +35,15 @@ def main():
     p.add_argument("manifest")
     p.add_argument("--subject", required=True)
     p.add_argument("--output", required=True)
+    p.add_argument("--mapping", default="/tmp/flame2023-private/nose-review/mapping.preview_dense.unverified.v1.json")
     args = p.parse_args()
     manifest = json.loads(Path(args.manifest).read_text())
     verify_manifest_archive(manifest)
     rows = [r for r in manifest["files"] if r["subject_id"] == args.subject]
     if not rows:
         raise ValueError("unknown anonymous subject")
+    if any(row["split"] != "development" for row in rows):
+        raise ValueError("annotation_panel_development_split_only")
     data = dict(subject_id=args.subject, views={})
     with zipfile.ZipFile(manifest["archive_path"]) as archive:
         for row in rows:
@@ -51,7 +54,8 @@ def main():
                 image="data:image/jpeg;base64," + base64.b64encode(archive.read(row["zip_member"])).decode(),
             )
     path = private_output(args.output)
-    path.write_text(HTML.replace("DATA", json.dumps(data)))
+    names = [row["name"] for row in json.loads(Path(args.mapping).read_text())["points"]]
+    path.write_text(HTML.replace("DATA", json.dumps(data)).replace("POINT_NAMES", json.dumps(names)))
     path.chmod(0o600)
     print(path)
 

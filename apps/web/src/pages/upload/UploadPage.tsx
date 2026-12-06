@@ -86,10 +86,18 @@ function AttachmentRow({
   return (
     <div className={'att-row' + (status ? ' ' + status : '') + (controls ? ' slot' : '') + (over ? ' drop-over' : '')} {...dropProps}>
       <div className="att-thumb">
-        {item?.previewUrl ? <img src={item.previewUrl} alt={`${title} önizleme`} style={{ display: 'block' }} /> : <Icon aria-hidden />}
+        {item?.previewUrl ? <img src={item.previewUrl} alt={`${title} önizleme`} title={item.name} style={{ display: 'block' }} /> : <Icon aria-hidden />}
       </div>
       <div className="att-meta">
-        <div className="att-title">{title}</div>
+        <div className="att-line">
+          <div className="att-title">{title}</div>
+          <span className="att-badge">{!item ? badge : status === 'ok' ? okBadge : 'Hatalı'}</span>
+          {item && (
+            <button type="button" className="att-del" title="Kaldır" aria-label={`${title} dosyasını kaldır`} onClick={onRemove}>
+              <X aria-hidden />
+            </button>
+          )}
+        </div>
         <div className="att-sub" title={item?.error ?? item?.name}>
           {!item ? emptyText : status === 'ok' ? `${item.name} • Dosya uygun` : item.error}
         </div>
@@ -118,12 +126,6 @@ function AttachmentRow({
           </div>
         )}
         {extraTools && <div className="att-tools">{extraTools}</div>}
-      </div>
-      <div className="att-actions">
-        <span className="att-badge">{!item ? badge : status === 'ok' ? okBadge : 'Hatalı'}</span>
-        <button className="att-del" title="Kaldır" onClick={onRemove}>
-          <X aria-hidden />
-        </button>
       </div>
     </div>
   );
@@ -205,7 +207,11 @@ export function UploadPage() {
       // Not a photo or video at all: reject without occupying a slot.
       if (!file.type.startsWith('image/') && !file.type.startsWith('video/')) {
         ring.current?.shake();
-        setBanner({ type: 'error', text: `"${file.name}" desteklenmiyor. JPEG/PNG fotoğraf veya MP4 video yükleyin.` });
+        setBanner({ type: 'error', text: isPreviewMode ? `"${file.name}" desteklenmiyor. JPEG/PNG fotoğraf yükleyin.` : `"${file.name}" desteklenmiyor. JPEG/PNG fotoğraf veya MP4 video yükleyin.` });
+        continue;
+      }
+      if (isPreviewMode && (target === 'video' || file.type.startsWith('video/'))) {
+        setBanner({ type: 'error', text: 'Video bu önizlemede desteklenmiyor / Video unsupported. Fotoğraf yükleyin.' });
         continue;
       }
       const slot = target ?? pickSlot(file, slotsRef.current);
@@ -408,7 +414,7 @@ export function UploadPage() {
           <input
             ref={input}
             type="file"
-            accept="image/jpeg,image/png,video/mp4"
+            accept={isPreviewMode ? "image/jpeg,image/png" : "image/jpeg,image/png,video/mp4"}
             multiple
             hidden
             onChange={(e) => {
@@ -435,7 +441,7 @@ export function UploadPage() {
               <span>{pillText}</span>
             </div>
 
-            <h2>Fotoğrafları veya Videoyu Buraya Sürükleyin</h2>
+            <h2>{isPreviewMode ? "Fotoğrafları Buraya Sürükleyin" : "Fotoğrafları veya Videoyu Buraya Sürükleyin"}</h2>
             <p>
               Yüklediğiniz her açı (<strong>Ön 0°</strong>, <strong>Sağ +45°</strong>, <strong>Sol -45°</strong>) yukarıdaki 3D
               tarama halkasının ilgili bölgesini ve sağdaki listeyi otomatik doldurur. Dosya adında <em>on / sag / sol / profil</em>{' '}
@@ -465,11 +471,11 @@ export function UploadPage() {
 
           <div className="guide-optional-bar">
             <span>
-              <Star aria-hidden /> <strong>İsteğe Bağlı Ekler:</strong> Sağ/Sol Profil (±90°) fotoğrafları gönderilir;
+              <Star aria-hidden /> <strong>İsteğe Bağlı Ekler:</strong> Sağ/Sol Profil ({isPreviewMode ? '70–80°' : '±90°'}) fotoğrafları gönderilir;
               rekonstrüksiyonda kullanılıp kullanılmadığı sunucu sonucuna bağlıdır.
             </span>
             <span>
-              <strong>5–10 sn Dönüş Videosu (MP4, +5 Bonus Puan)</strong>
+              <strong>{isPreviewMode ? 'Video desteklenmiyor / Video unsupported — fotoğraf yükleyin.' : '5–10 sn Dönüş Videosu (MP4, +5 Bonus Puan)'}</strong>
             </span>
           </div>
         </div>
@@ -507,6 +513,19 @@ export function UploadPage() {
             ))}
           </div>
 
+          {isPreviewMode && <details className="attachment-hint" open>
+            <summary>Çekim rehberi / Capture guide</summary>
+            <p>3 fotoğraf: hızlı önizleme. Burun profili için en az bir kabul edilmiş 70–80° fotoğraf gerekir.
+              Ön 0°, sağ +45°, sol −45°, sağ +70–80°, sol −70–80° çekin.</p>
+            <p>Arka kamera, tek sabit 2x veya 3x lens; göz hizası, 1.5–2 m, yumuşak ışık,
+              nötr ifade. Kamera sabit, başı çevirin. Portre modu/filtre kullanmayın.
+              Orijinal JPEG dosyalarını AirDrop ile aktarın; WhatsApp kullanmayın.</p>
+            <p lang="en">Use one fixed rear-camera lens (2x or 3x), eye level, 1.5–2 m away,
+              diffuse light and a neutral expression. Rotate your head, keep the camera fixed.
+              Transfer original JPEGs with EXIF; avoid portrait mode, filters and messaging compression.
+              Three photos give a quick preview; nasal profile support needs an accepted 70–80° source.
+              Video is unsupported. HEIC must first be exported locally to JPEG.</p>
+          </details>}
           <div className="attachment-group-label">İsteğe Bağlı Eklentiler</div>
           <div className="attachment-list">
             <AttachmentRow
@@ -520,7 +539,7 @@ export function UploadPage() {
                     }
                   : undefined
               }
-              title="Sağ / Sol Profil (±90°)"
+              title="Sağ / Sol Profil Desteği (70–80°)"
               emptyText="İsteğe bağlı profil netleştirme"
               badge="0 / 2"
               okBadge={`${profiles.length} / 2 eklendi`}
@@ -534,7 +553,7 @@ export function UploadPage() {
                     disabled={busy}
                     onClick={() => openPicker('right_profile')}
                   >
-                    <FolderOpen aria-hidden /> Sağ +90° {slots.right_profile ? '✓' : 'Seç'}
+                    <FolderOpen aria-hidden /> Sağ +70–80° {slots.right_profile ? '✓' : 'Seç'}
                   </button>
                   <button
                     type="button"
@@ -542,12 +561,12 @@ export function UploadPage() {
                     disabled={busy}
                     onClick={() => openPicker('left_profile')}
                   >
-                    <FolderOpen aria-hidden /> Sol -90° {slots.left_profile ? '✓' : 'Seç'}
+                    <FolderOpen aria-hidden /> Sol -70–80° {slots.left_profile ? '✓' : 'Seç'}
                   </button>
                 </>
               }
             />
-            <AttachmentRow
+            {!isPreviewMode && <AttachmentRow
               item={slots.video}
               title={SLOT_LABEL.video}
               emptyText="Eklenirse +5 bonus puan"
@@ -555,7 +574,7 @@ export function UploadPage() {
               okBadge="Eklendi ✓"
               icon={Video}
               onRemove={() => remove(['video'])}
-            />
+            />}
           </div>
 
           <label className="consent-label">
@@ -571,6 +590,18 @@ export function UploadPage() {
             <span>{phase.kind === 'failed' ? 'Tekrar Dene' : busy ? 'Model Oluşturuluyor…' : '3D Kafa Modelini Oluştur'}</span>
           </button>
 
+          {isPreviewMode && phase.kind === 'failed' && phase.error.preview_view_states && (
+            <div className="attachment-hint" data-testid="rejected-view-evidence">
+              <strong>Fotoğraf değerlendirmesi / Capture validation</strong>
+              {Object.entries(phase.error.preview_view_states).map(([role, view]) => (
+                <p key={role}>{role}: {view.state === 'not_provided' ? 'Yüklenmedi' :
+                  view.state === 'provided_and_accepted' ? 'Doğrulandı' :
+                  view.issues?.includes('not_evaluated_due_to_required_view_failure') ? 'Henüz değerlendirilmedi' :
+                  view.state === 'provided_but_rejected' ? 'Reddedildi' : 'Atlandı'}
+                  {view.hint ? ` · ${view.hint}` : ''}</p>
+              ))}
+            </div>
+          )}
           {phase.kind !== 'idle' && (
             <div className="pipeline-box visible">
               <div className="pipeline-head">

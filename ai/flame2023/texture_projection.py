@@ -1,8 +1,4 @@
-"""Original deterministic per-triangle UV charts and visibility-aware photo bake.
-
-Seam copies are explicit, made once before export/binding. No licensed texture asset.
-Chart packing is a portable baseline; it sacrifices atlas efficiency for determinism.
-"""
+"""Visibility-aware continuous photographic bake; legacy triangle fixtures remain available."""
 
 import cv2
 import numpy as np
@@ -76,13 +72,21 @@ def face_skin_mask(
     return mask.astype(float)
 
 
-def triangle_atlas(faces, cell=16):
+def triangle_atlas(faces, cell=16, atlas_size: int | None = None):
     if not isinstance(cell, int) or cell < 8:
         raise ValueError("triangle chart cell must be an integer >= 8")
     side = int(np.ceil(np.sqrt(len(faces))))
-    size = side * cell
+    grid_size = side * cell
+    if atlas_size is None:
+        size = grid_size
+        offset = 0
+    else:
+        if isinstance(atlas_size, bool) or not isinstance(atlas_size, int) or atlas_size < grid_size:
+            raise ValueError(f"atlas_size ({atlas_size}) must be an integer >= {grid_size}")
+        size = int(atlas_size)
+        offset = (size - grid_size) // 2
     corner = np.array([[2, 2], [cell - 3, 2], [2, cell - 3]], dtype=float)
-    origin = np.column_stack((np.arange(len(faces)) % side, np.arange(len(faces)) // side)) * cell
+    origin = np.column_stack((np.arange(len(faces)) % side, np.arange(len(faces)) // side)) * cell + offset
     uv_pixels = (origin[:, None, :] + corner).reshape(-1, 2)
     # glTF/OpenGL samples texel i at normalized coordinate (i + 0.5) / size.
     return (uv_pixels + 0.5) / size, np.arange(len(faces) * 3).reshape(-1, 3), np.asarray(faces).ravel(), size
@@ -103,6 +107,57 @@ def bilinear(image, xy):
     )
 
 
+def pad_atlas(texture, ids, uv, export_faces, gutter=8):
+    """Extend only unused gutter pixels. Never overwrite another surface texel."""
+    out = texture.copy()
+    size = len(texture)
+    if len(np.unique(export_faces)) == export_faces.size:
+        # Historical isolated-triangle fixtures reserve individual rectangular tiles.
+        for face, tri in enumerate(export_faces):
+            pixel = np.rint(uv[tri] * size - 0.5).astype(int)
+            x0, y0 = np.maximum(pixel.min(0) - 2, 0)
+            x1, y1 = np.minimum(pixel.max(0) + 2, size - 1)
+            labels = ids[y0:y1 + 1, x0:x1 + 1]
+            own = labels == face
+            if not own.any():
+                continue
+            nearest = distance_transform_edt(~own, return_distances=False, return_indices=True)
+            tile = out[y0:y1 + 1, x0:x1 + 1]
+            filled = texture[y0:y1 + 1, x0:x1 + 1][nearest[0], nearest[1]]
+            tile[labels < 0] = filled[labels < 0]
+    elif (ids >= 0).any():
+        distance, nearest = distance_transform_edt(ids < 0, return_indices=True)
+        padding = (ids < 0) & (distance <= gutter)
+        out[padding] = texture[nearest[0][padding], nearest[1][padding]]
+    return out
+
+
+def harmonize_samples(colors, weights, regions):
+    """Robust overlap-only Lab exposure/WB offsets; retain local photographic detail."""
+    offsets = np.zeros((len(colors), 3), dtype=np.float32)
+    if len(colors) < 2 or regions is None:
+        return colors, offsets
+    lab = cv2.cvtColor(np.asarray(colors, np.float32).reshape(-1, 1, 3) / 255,
+                       cv2.COLOR_RGB2Lab).reshape(colors.shape)
+    ref = lab[0]
+    skin = (regions == 0) & (ref[:, 0] > 28) & (ref[:, 0] < 88) & (ref[:, 1] > 2)
+    for i in range(1, len(colors)):
+        overlap = skin & (weights[0] > 0.12) & (weights[i] > 0.12)
+        overlap &= (lab[i, :, 0] > 28) & (lab[i, :, 0] < 88)
+        if overlap.sum() < 50:
+            continue
+        delta = ref[overlap] - lab[i, overlap]
+        median = np.median(delta, axis=0)
+        residual = np.linalg.norm(delta - median, axis=1)
+        delta = delta[residual <= np.quantile(residual, 0.75)]
+        offsets[i] = np.clip(np.median(delta, axis=0), [-10, -5, -5], [10, 5, 5])
+        lab[i] += offsets[i]
+    corrected = cv2.cvtColor(lab.reshape(-1, 1, 3), cv2.COLOR_Lab2RGB).reshape(colors.shape) * 255
+    # Reference view is unchanged, avoiding even conversion-rounding differences.
+    corrected[0] = colors[0]
+    return np.clip(corrected, 0, 255), offsets
+
+
 def bake(
     faces,
     uv,
@@ -117,6 +172,7 @@ def bake(
     face_regions: np.ndarray | None = None,
     photometric_max_rgb_diff: float | None = None,
     return_diagnostics: bool = False,
+    harmonize: bool = False,
 ):
     if (
         isinstance(normal_power, (bool, np.bool_))
@@ -157,6 +213,13 @@ def bake(
     contributions = {}
     per_view_weights = []
     per_view_colors = []
+    per_view_in_bounds = []
+    per_view_z_ok = []
+    per_view_vis_ok = []
+    per_view_mask_ok = []
+    per_view_normal_z = []
+    per_view_xy = []
+    per_view_mask_vals = []
     view_names = []
     has_photo_mask = False
     has_region_masks = False
@@ -170,12 +233,13 @@ def bake(
         xyz = (projected[faces[face_ids]] * b[:, :, None]).sum(1)
         xy = xyz[:, :2]
         pixels = np.rint(xy).astype(int)
-        good = (
+        in_bounds = (
             (pixels[:, 0] >= 0)
             & (pixels[:, 0] < image.shape[1])
             & (pixels[:, 1] >= 0)
             & (pixels[:, 1] < image.shape[0])
         )
+        good = in_bounds.copy()
         clipped = np.column_stack(
             (np.clip(pixels[:, 0], 0, image.shape[1] - 1), np.clip(pixels[:, 1], 0, image.shape[0] - 1))
         )
@@ -194,11 +258,14 @@ def bake(
         tolerance = depth_tolerance * span + 0.75 * (np.abs(dzdx[face_ids]) + np.abs(dzdy[face_ids]))
         same_face = depth_face[clipped[:, 1], clipped[:, 0]] == face_ids
         good &= np.isfinite(z) & (same_face | (np.abs(z - xyz[:, 2]) <= tolerance))
+        z_ok = good.copy()
         n = normals(np.asarray(view["vertices"]), faces)
         normal = (n[faces[face_ids]] * b[:, :, None]).sum(1)
         if min_normal_z > 0:
             good &= normal[:, 2] >= float(min_normal_z)
+        vis_ok = good.copy()
         mask_factor = 1.0
+        mask_vals = np.ones(len(yy), dtype=float)
         region_masks = view.get("region_masks")
         if region_masks is not None:
             if tex_region is None:
@@ -214,7 +281,8 @@ def bake(
                 if rmask_arr.ndim == 2:
                     rmask_arr = rmask_arr[..., None]
                 mask_vals[sel] = np.clip(bilinear(rmask_arr, xy[sel])[:, 0], 0.0, 1.0)
-            good &= mask_vals > 1e-3
+            mask_ok = mask_vals > 1e-3
+            good &= mask_ok
             mask_factor = mask_vals
         else:
             raw_mask = view.get("mask")
@@ -224,18 +292,42 @@ def bake(
                 if mask_arr.ndim == 2:
                     mask_arr = mask_arr[..., None]
                 mask_vals = np.clip(bilinear(mask_arr, xy)[:, 0], 0.0, 1.0)
-                good &= mask_vals > 1e-3
+                mask_ok = mask_vals > 1e-3
+                good &= mask_ok
                 mask_factor = mask_vals
+            else:
+                mask_ok = np.ones(len(yy), dtype=bool)
         weight = (np.maximum(normal[:, 2], 0) ** normal_power) * good * view_weight * mask_factor
-        color = bilinear(image, xy)
+        # Visibility and semantic masks stay in the detector's working frame. Sample
+        # photo color from original EXIF-transposed pixels without a giant z-buffer.
+        source_image = np.asarray(view.get("source_image", image))
+        if (source_image.ndim != 3 or source_image.shape[2] != 3
+                or min(source_image.shape[:2]) < 1 or not np.isfinite(source_image).all()):
+            raise ValueError("finite RGB texture source required")
+        source_scale = np.array([source_image.shape[1] / image.shape[1],
+                                 source_image.shape[0] / image.shape[0]])
+        source_xy = (xy + 0.5) * source_scale - 0.5
+        color = bilinear(source_image, source_xy)
         per_view_weights.append(weight.astype(np.float64))
         per_view_colors.append(color.astype(np.float64))
+        if return_diagnostics:
+            per_view_in_bounds.append(in_bounds)
+            per_view_z_ok.append(z_ok)
+            per_view_vis_ok.append(vis_ok)
+            per_view_mask_ok.append(mask_ok)
+            per_view_normal_z.append(normal[:, 2].astype(np.float32))
+            per_view_xy.append(xy.astype(np.float32))
+            per_view_mask_vals.append(mask_vals.astype(np.float32))
         view_names.append(view["name"])
     dominant_view_idx = np.full(len(yy), -1, dtype=np.int32)
     conflict_mask = np.zeros(len(yy), dtype=bool)
+    lab_offsets = np.zeros((len(views), 3))
     if per_view_weights:
         w_stack = np.stack(per_view_weights, axis=0)
         c_stack = np.stack(per_view_colors, axis=0)
+        if harmonize:
+            c_stack, lab_offsets = harmonize_samples(c_stack, w_stack, tex_region)
+            per_view_colors = list(c_stack)
         if dominant_ratio is not None:
             max_w = w_stack.max(axis=0)
             dom_idx = np.argmax(w_stack, axis=0)
@@ -256,29 +348,15 @@ def bake(
             mw = np.maximum(w_stack.max(axis=0), 1e-12)
             active = (w_stack > 0.15 * mw[None, :]) & sourced_tmp[None, :]
             multi = active.sum(axis=0) >= 2
-            for k in np.flatnonzero(multi):
-                ac_c = c_stack[active[:, k], k]
-                if float(np.linalg.norm(ac_c.max(0) - ac_c.min(0))) > 35.0:
-                    conflict_mask[k] = True
+            high = np.max(np.where(active[:, :, None], c_stack, -np.inf), axis=0)
+            low = np.min(np.where(active[:, :, None], c_stack, np.inf), axis=0)
+            conflict_mask = multi & (np.linalg.norm(high - low, axis=-1) > 35.0)
     sourced = total > 0
     texture = np.full((size, size, 3), 128, np.uint8)
     colors = np.full((len(yy), 3), 128.0)
     colors[sourced] = accum[sourced] / total[sourced, None]
     texture[yy, xx] = np.clip(colors, 0, 255).astype(np.uint8)
-    # Fill each chart's own reserved tile using its nearest triangle texel.
-    # Padding cannot become evidence of photo coverage or borrow another chart.
-    for face in range(len(faces)):
-        pixel = np.rint(uv[export_faces[face]] * size - 0.5).astype(int)
-        x0, y0 = np.maximum(pixel.min(0) - 2, 0)
-        x1, y1 = np.minimum(pixel.max(0) + 2, size - 1)
-        own = ids[y0 : y1 + 1, x0 : x1 + 1] == face
-        if not own.any():
-            continue
-        nearest = distance_transform_edt(~own, return_distances=False, return_indices=True)
-        tile = texture[y0 : y1 + 1, x0 : x1 + 1]
-        # Copy first: the assignment must not depend on traversal order.
-        filled = tile[nearest[0], nearest[1]].copy()
-        tile[~own] = filled[~own]
+    texture = pad_atlas(texture, ids, uv, export_faces)
     coverage = dict(
         occupied_texels=len(yy),
         photo_texels=int(sourced.sum()),
@@ -293,9 +371,10 @@ def bake(
         photo_space_masking=has_photo_mask,
         region_gated_masking=has_region_masks,
         multi_view_conflict_texels=int(conflict_mask.sum()),
-        method="triangle_charts_zbuffer_normal_weighted_texel_centers_v2",
+        method="connected_charts_zbuffer_normal_weighted_texel_centers_v3",
+        color_harmonization=dict(enabled=harmonize, space="CIELAB", offsets=lab_offsets.tolist()),
         uv_convention="top_down_texel_centers_(i+0.5)/size",
-        padding="nearest_same_chart_reserved_tile_excluded_from_coverage",
+        padding="unused_gutter_only_nearest_surface_excluded_from_coverage",
         texture_sampling="linear_no_mipmaps_chart_isolation",
         external_occlusion="not_modeled",
     )
@@ -314,12 +393,24 @@ def bake(
         }
     if return_diagnostics:
         return texture, coverage, {
+            "ids": ids,
             "yy": yy,
             "xx": xx,
+            "face_ids": face_ids,
+            "bary": b,
             "sourced": sourced,
             "tex_region": tex_region,
             "dominant_view_idx": dominant_view_idx,
             "conflict_mask": conflict_mask,
             "view_names": list(view_names),
+            "per_view_in_bounds": per_view_in_bounds,
+            "per_view_z_ok": per_view_z_ok,
+            "per_view_vis_ok": per_view_vis_ok,
+            "per_view_mask_ok": per_view_mask_ok,
+            "per_view_normal_z": per_view_normal_z,
+            "per_view_xy": per_view_xy,
+            "per_view_mask_vals": per_view_mask_vals,
+            "per_view_colors": per_view_colors,
+            "per_view_weights": per_view_weights,
         }
     return texture, coverage

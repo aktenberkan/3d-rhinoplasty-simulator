@@ -22,15 +22,21 @@ export function hasMetricScale(result: ReconstructionResult | null): boolean {
 
 export function parametersAllowedByModel(params: ToolParams, result: ReconstructionResult | null): ToolParams {
   const out = { ...params };
+  // Local experimental preview runs normalized landmark-gated visual adjustments without physical mm calibration.
+  if (result?.experimental && result.artifacts?.landmarks) return out;
   if (!hasMetricScale(result)) for (const key of CORE_KEYS) if (key.endsWith('_mm')) out[key] = 0;
   return out;
 }
+
+export type TextureViewMode = 'observed' | 'completed';
 
 interface SimulationState {
   step: Step;
   setStep(step: Step): void;
   result: ReconstructionResult | null;
   setResult(result: ReconstructionResult | null): void;
+  textureView: TextureViewMode;
+  setTextureView(mode: TextureViewMode): void;
   /** Upload → editable model stopwatch shown in the top bar. */
   timer: Timer;
   startTimer(): void;
@@ -53,6 +59,7 @@ const Ctx = createContext<SimulationState | null>(null);
 export function SimulationProvider({ children }: { children: ReactNode }) {
   const [step, setStep] = useState<Step>('upload');
   const [result, setResultState] = useState<ReconstructionResult | null>(null);
+  const [textureView, setTextureView] = useState<TextureViewMode>('observed');
   const [timer, setTimer] = useState<Timer>({ startedAt: null, stoppedAt: null, failed: false });
   const [params, setParams] = useState<ToolParams>(DEFAULT_PARAMS);
   const [history, setHistory] = useState<ToolParams[]>([]);
@@ -66,10 +73,13 @@ export function SimulationProvider({ children }: { children: ReactNode }) {
       // A new model starts from its own baseline: clear edits from the previous one.
       setResult: (r) => {
         setResultState(r);
+        setTextureView('observed');
         setParams(DEFAULT_PARAMS);
         setHistory([]);
         setLastChanged(null);
       },
+      textureView,
+      setTextureView,
       timer,
       startTimer: () => setTimer({ startedAt: performance.now(), stoppedAt: null, failed: false }),
       stopTimer: (ok) => setTimer((t) => ({ ...t, stoppedAt: performance.now(), failed: !ok })),
@@ -94,7 +104,7 @@ export function SimulationProvider({ children }: { children: ReactNode }) {
       canUndo: history.length > 0,
       lastChanged,
     }),
-    [step, result, timer, params, history, lastChanged],
+    [step, result, textureView, timer, params, history, lastChanged],
   );
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;

@@ -7,6 +7,8 @@ export interface ApiError {
   code: string;
   stage: string;
   message: string;
+  /** Local experimental error evidence only; production errors keep the base contract. */
+  preview_view_states?: PreviewMetadata['view_states'];
 }
 
 export interface JobStatus {
@@ -68,6 +70,9 @@ export interface PreviewViewValidation {
   original_size?: [number, number];
   working_size?: [number, number];
   normalizer_source?: string;
+  visible_landmarks?: number;
+  visible_face_anchors?: number;
+  visible_nose_points?: number;
 }
 
 export interface PreviewMetadata {
@@ -85,6 +90,14 @@ export interface PreviewMetadata {
   shape_norm?: number;
   nose_refinement?: string;
   nose_tools_disabled_reason?: string;
+  quality_tier?: 'quick_preview' | 'nose_profile_supported';
+  provided_views?: string[];
+  not_provided_views?: string[];
+  profile_support_views?: string[];
+  view_states?: Record<string, {
+    state: 'not_provided' | 'provided_and_accepted' | 'provided_but_skipped' | 'provided_but_rejected';
+    issues?: string[]; hint?: string | null; yaw_deg?: number | null;
+  }>;
   source_views?: string[];
   skipped_views?: Record<string, { issues?: string[]; message?: string }>;
   view_validations?: Record<string, PreviewViewValidation>;
@@ -94,6 +107,39 @@ export interface PreviewMetadata {
     photo_texels?: number;
     photo_fraction?: number;
     fallback_fraction?: number;
+    observed_fraction?: number;
+    alternate_view_fraction?: number;
+    synthetic_fraction?: number;
+    unobserved_fraction?: number;
+    atlas_dimensions?: [number, number];
+    resampling_method?: string;
+    region_coverage?: Record<string, number>;
+    region_breakdown?: Record<string, {
+      observed: number;
+      alternate_view: number;
+      synthetic: number;
+      unobserved: number;
+    }>;
+  };
+  contour_refinement?: {
+    enabled?: boolean;
+    applied?: boolean;
+    reason?: string;
+    contour_weight?: number;
+    nose_nme_relative_change_pct?: number;
+  };
+  texture_completion?: {
+    enabled?: boolean;
+    synthetic_texture?: boolean;
+    texture_provenance?: string;
+    skin_donor_pixels?: number;
+    hair_donor_pixels?: number;
+    skin_donor_status?: string;
+    hair_donor_status?: string;
+    completed_atlas?: string;
+    provenance_map?: string;
+    coverage_map?: string;
+    atlas_dimensions?: [number, number];
   };
   mesh?: {
     vertex_count?: number;

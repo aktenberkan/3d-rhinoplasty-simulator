@@ -456,3 +456,26 @@ def test_invalid_identity_proposal_backtracks_without_template_fallback(fixture_
     constrained.requires_grad_()
     guard.barrier(constrained).backward()
     assert torch.isfinite(constrained.grad).all()
+
+
+def test_holdout_alignment_freezes_identity_and_observations(fixture_model):
+    from ai.flame2023.preview_evaluation import align_holdout
+
+    model, mapping, _ = fixture_model
+    identity = torch.tensor([0.2, -0.1, 0.3], requires_grad=True)
+    with torch.no_grad():
+        vertices = model(identity, torch.zeros(1, 2), torch.zeros(1, 2, 3))
+        target = project(mapping(vertices), torch.zeros(1), torch.tensor([[0.4, 0.5]]))
+    saved = identity.detach().clone()
+    target.requires_grad_(True)
+    before_target = target.detach().clone()
+    fitted = align_holdout(model, mapping, identity, target, torch.ones(1, 12), torch.ones(1), 0., steps=5)
+    assert torch.equal(fitted.identity, saved)
+    assert torch.equal(identity.detach(), saved)
+    assert identity.grad is None
+    assert target.grad is None
+    assert torch.equal(target.detach(), before_target)
+    assert not fitted.identity.requires_grad
+    assert not fitted.expression.requires_grad
+    assert torch.count_nonzero(fitted.expression) == 0
+    assert torch.count_nonzero(fitted.pose[:, 1:]) == 0

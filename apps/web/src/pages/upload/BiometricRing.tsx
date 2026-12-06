@@ -147,9 +147,11 @@ export const BiometricRing = forwardRef<BiometricRingHandle, Props>(function Bio
           <circle cx="124" cy="124" r="58" fill="none" stroke="#F0F6F8" strokeWidth="1" strokeDasharray="3 3" />
           <line x1="124" y1="42" x2="124" y2="206" stroke="#EAF2F5" strokeWidth="1.2" />
           <line x1="42" y1="118" x2="206" y2="118" stroke="#EAF2F5" strokeWidth="1.2" />
-          {(Object.keys(ZONES) as RingKey[]).map((k) => (
-            <path key={k} className={`face-zone ${zoneState(k)}`} d={ZONES[k]} />
-          ))}
+          <g transform="translate(124 124) scale(1.22) translate(-124 -124)">
+            {(Object.keys(ZONES) as RingKey[]).map((k) => (
+              <path key={k} className={`face-zone ${zoneState(k)}`} vectorEffect="non-scaling-stroke" d={ZONES[k]} />
+            ))}
+          </g>
           <g className="scan-beam">
             <rect x="42" y="110" width="164" height="24" fill="url(#laserGrad)" />
             <line x1="44" y1="122" x2="204" y2="122" stroke="#168F91" strokeWidth="2" />

@@ -110,3 +110,33 @@ def test_unverified_point_stays_unverified_even_with_document_approval(manual_ca
     doc["views"]["right_profile"].update(review_status="approved", face_count=1)
     result = manual_observation(doc, row, mapping, (100, 200, 3), allow_unverified=True)
     assert result["review_status"] == "unverified"
+
+
+def test_profile_normalizer_comes_from_visible_manual_source_anchors():
+    mapping = SimpleNamespace(names=["nasion", "pronasale", "subnasale", "eye_outer_right", "chin"])
+    points = {
+        name: dict(xy=xy, visible=True, review_status="unverified")
+        for name, xy in zip(mapping.names, [[60, 20], [90, 40], [80, 50], [40, 20], [80, 80]])
+    }
+    view = dict(
+        image_sha256="a" * 64,
+        width=200,
+        height=100,
+        review_status="unverified",
+        points=points,
+        normalizer_anchors=["nasion", "chin"],
+    )
+    doc = dict(
+        subject_id="fixture",
+        protocol_version="london-nose-face-2d-v2",
+        review_status="unverified",
+        views={"right_profile": view},
+    )
+    row = dict(subject_id="fixture", view="right_profile", image_sha256="a" * 64)
+    observed = manual_observation(doc, row, mapping, (100, 200, 3), allow_unverified=True)
+    assert observed["normalizer"] == pytest.approx(np.sqrt(20**2 + 60**2) / 200)
+    assert observed["normalizer_source"] == "manual_nasion_chin_distance_not_metric_depth"
+    assert observed["review_status"] == "unverified"
+    points["nasion"]["visible"] = False
+    with pytest.raises(ValueError, match="manual_normalizer_anchors_must_be_visible"):
+        manual_observation(doc, row, mapping, (100, 200, 3), allow_unverified=True)

@@ -55,6 +55,9 @@ def validate_preview_result(result, job_id, store):
         "landmarks": {".json"},
         "metadata": {".json"},
         "texture": {".png", ".jpg"},
+        "texture_completed": {".png", ".jpg"},
+        "texture_provenance": {".png"},
+        "texture_coverage": {".png"},
     }
     if set(artifacts) - set(expected_suffix):
         raise ValueError("unknown preview artifact")

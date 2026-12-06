@@ -173,7 +173,13 @@ def create_app(
                 code, message = "adapter_unavailable", "AI adaptörü henüz hazır değil."
             else:
                 code, message = "reconstruction_failed", "Model üretilemedi; tekrar deneyin."
-            jobs.transition(job_id, "failed", error={"code": code, "stage": stage, "message": message})
+            error = {"code": code, "stage": stage, "message": message}
+            # Preview-only opt-in: production keeps the original error contract.
+            if detailed_invalid_view_messages and isinstance(exc, InvalidViewError):
+                states = getattr(exc, "preview_view_states", None)
+                if isinstance(states, dict):
+                    error["preview_view_states"] = states
+            jobs.transition(job_id, "failed", error=error)
             shutil.rmtree(out_dir, ignore_errors=True)
         finally:
             shutil.rmtree(runtime / job_id, ignore_errors=True)

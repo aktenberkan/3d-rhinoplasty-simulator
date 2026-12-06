@@ -1,5 +1,6 @@
 import { ArrowRight, Circle, Columns2, Crosshair, FileOutput, FlaskConical, Grid3x3, Minus, Move, Palette, Plus, RefreshCw, Ruler, Search, Square, Video, WandSparkles } from 'lucide-react';
 import { useMemo, useRef, useState } from 'react';
+import { fileUrl } from '../../api/client';
 import { usePreviewMetadata } from '../../api/usePreviewMetadata';
 import { CORE_KEYS, type CoreKey, type ToolKey } from '../../studio/tools';
 import { Topbar } from '../../components/Topbar';
@@ -13,7 +14,7 @@ import { ToolPanel } from './ToolPanel';
 import '../../styles/studio.css';
 
 export function StudioPage({ edit }: { edit: EditedModel }) {
-  const { setStep, result } = useSimulation();
+  const { setStep, result, textureView, setTextureView } = useSimulation();
   const previewMetadata = usePreviewMetadata(result);
   const [split, setSplit] = useState(false);
   const [shading, setShading] = useState<Shading>('texture');
@@ -75,10 +76,10 @@ export function StudioPage({ edit }: { edit: EditedModel }) {
             </div>
             <div className="viewer-header-right">
               <div className="view-mode-seg">
-                <button className={'view-mode-btn' + (!split ? ' active' : '')} onClick={() => setSplit(false)}>
+                <button className={'view-mode-btn' + (!split ? ' active' : '')} aria-pressed={!split} onClick={() => setSplit(false)}>
                   <Square aria-hidden /> Tek Görünüm
                 </button>
-                <button className={'view-mode-btn' + (split ? ' active' : '')} onClick={() => setSplit(true)}>
+                <button className={'view-mode-btn' + (split ? ' active' : '')} aria-pressed={split} onClick={() => setSplit(true)}>
                   <Columns2 aria-hidden /> Öncesi / Sonrası
                 </button>
               </div>
@@ -86,6 +87,45 @@ export function StudioPage({ edit }: { edit: EditedModel }) {
             </div>
           </div>
 
+            {result?.experimental && <div className="preview-framing">
+              <button className="ghost-btn" onClick={() => doZoom(0.72)}>Yüze odaklan</button>
+              <button className="ghost-btn" onClick={() => doZoom(0)}>Tam kafa</button>
+              {result.artifacts?.texture_completed && (
+                <div className="view-mode-seg" data-testid="texture-mode-toggle" title="Gözlenen fotoğraf dokusu vs sentetik tamamlanmış önizleme">
+                  <button
+                    className={'view-mode-btn' + (textureView === 'observed' ? ' active' : '')}
+                    aria-pressed={textureView === 'observed'}
+                    data-testid="texture-mode-observed"
+                    onClick={() => setTextureView('observed')}
+                  >
+                    Gözlenen doku
+                  </button>
+                  <button
+                    className={'view-mode-btn' + (textureView === 'completed' ? ' active' : '')}
+                    aria-pressed={textureView === 'completed'}
+                    data-testid="texture-mode-completed"
+                    onClick={() => setTextureView('completed')}
+                  >
+                    Tamamlanmış önizleme
+                  </button>
+                </div>
+              )}
+              <span className="demo-pill" data-testid="studio-experimental-badge" title={result.experimental.readonly_reason}>
+                <FlaskConical aria-hidden /> {result.experimental.banner} •{' '}
+                {bridge.source === 'experimental_preview' ? 'Normalize Önizleme' : 'Salt-Okunur'}
+              </span>
+              <small>
+                {textureView === 'completed' && result.artifacts?.texture_completed
+                  ? 'Sentetik tamamlanan alanlar görsel yaklaşımdır; ölçülen doku değildir • saç: 2D doku yaklaşımı'
+                  : 'Gri: gözlenmeyen yüzey • saç: 2D doku yaklaşımı'}
+              </small>
+              <div className="provenance-legend" data-testid="texture-provenance-legend">
+                <span className="provenance-legend-item"><i className="prov-dot" style={{ background: '#22C55E' }} /> Gözlenen</span>
+                <span className="provenance-legend-item"><i className="prov-dot" style={{ background: '#38BDF8' }} /> Alternatif açı</span>
+                <span className="provenance-legend-item"><i className="prov-dot" style={{ background: '#F97316' }} /> Sentetik yaklaşım</span>
+                <span className="provenance-legend-item"><i className="prov-dot" style={{ background: '#A855F7' }} /> Gözlenmeyen</span>
+              </div>
+            </div>}
           <div className="viewport-stage">
             <div className="studio-grid-bg" />
 
@@ -101,6 +141,11 @@ export function StudioPage({ edit }: { edit: EditedModel }) {
                 camera={camera}
                 zoom={zoom}
                 highlight={highlight}
+                textureOverrideUrl={
+                  textureView === 'completed' && result?.artifacts?.texture_completed
+                    ? fileUrl(result.artifacts.texture_completed)
+                    : null
+                }
               />
               )}
             </ViewerErrorBoundary>
@@ -108,7 +153,7 @@ export function StudioPage({ edit }: { edit: EditedModel }) {
             <div className="hud-top-left">
               <div className="hud-pill">
                 <Video aria-hidden />
-                <span>{PRESET_BY_KEY[camera.value].label}</span>
+                <span>{PRESET_BY_KEY[camera.value].label}{result?.experimental ? ' • 3D kamera / çıkarımsal görünüm' : ''}</span>
               </div>
               <div className={'auto-cam-toast' + (toast ? ' show' : '')}>
                 <WandSparkles aria-hidden />
@@ -117,15 +162,6 @@ export function StudioPage({ edit }: { edit: EditedModel }) {
               {localLabel && (
                 <span className="demo-pill" title="Kullanıcının fotoğraflarından üretilmedi: gerçek rekonstrüksiyon değil">
                   <FlaskConical aria-hidden /> {localLabel}
-                </span>
-              )}
-              {result?.experimental && (
-                <span
-                  className="demo-pill"
-                  data-testid="studio-experimental-badge"
-                  title={result.experimental.readonly_reason}
-                >
-                  <FlaskConical aria-hidden /> {result.experimental.banner} • Salt-Okunur
                 </span>
               )}
             </div>
@@ -139,8 +175,15 @@ export function StudioPage({ edit }: { edit: EditedModel }) {
                       ['wire', 'Tel Kafes', Grid3x3],
                     ] as const
                   ).map(([key, label, Icon]) => (
-                    <button key={key} className={'view-mode-btn' + (shading === key ? ' active' : '')} onClick={() => setShading(key)}>
-                      <Icon aria-hidden /> {label}
+                    <button
+                      key={key}
+                      className={'view-mode-btn' + (shading === key ? ' active' : '')}
+                      aria-pressed={shading === key}
+                      aria-label={label}
+                      title={label}
+                      onClick={() => setShading(key)}
+                    >
+                      <Icon aria-hidden /> <span className="vm-label">{label}</span>
                     </button>
                   ))}
                 </div>
@@ -193,6 +236,8 @@ export function StudioPage({ edit }: { edit: EditedModel }) {
                 <button
                   key={p.key}
                   className={'cam-btn' + (camera.value === p.key ? ' active' : '')}
+                  aria-pressed={camera.value === p.key}
+                  title={p.label}
                   onClick={() => goCamera(p.key, false)}
                 >
                   {p.short}
@@ -202,7 +247,9 @@ export function StudioPage({ edit }: { edit: EditedModel }) {
             <span className="scale-note">
               <Ruler aria-hidden />{' '}
               {result?.experimental
-                ? 'Deneysel salt-okunur önizleme • mm_to_world: null • üretim dışı'
+                ? bridge.source === 'experimental_preview'
+                  ? 'Deneysel normalize görsel simülasyon • mm_to_world: null • üretim dışı'
+                  : 'Deneysel salt-okunur önizleme • mm_to_world: null • üretim dışı'
                 : bridge.source === 'api' && bridge.mmToWorld === null
                   ? 'Ölçek kalibre edilmedi: yalnızca rotasyon (°)'
                   : isDemo

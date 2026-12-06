@@ -560,8 +560,8 @@
 
 .next-screen-btn.visible { display: flex; }
 
-@media (max-width: 1140px) {
-  .upload-layout { grid-template-columns: 1fr; }
+@media (max-width: 1023px) {
+  .upload-layout { grid-template-columns: minmax(0, 1fr); }
   .summary-card { position: static; }
 }
 
@@ -578,9 +578,11 @@
   color: #92400E;
 }
 .attachment-hint { font-size: 10.5px; line-height: 1.45; color: var(--muted); margin: -2px 0 8px; }
-.att-row.slot { align-items: flex-start; transition: border-color 0.15s, background 0.15s; }
-.att-row.slot .att-thumb { width: 52px; height: 52px; }
-.att-row.slot .att-actions { align-self: center; }
+.att-line { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.att-line .att-title { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.att-row.slot { align-items: center; padding: 9px 11px; transition: border-color 0.15s, background 0.15s; }
+.att-row.slot .att-thumb { width: 46px; height: 46px; }
+.att-row.slot .att-sub { margin-top: 2px; }
 .att-row.drop-over { border-color: var(--primary); background: var(--primary-light); box-shadow: 0 0 0 3px rgba(22, 143, 145, 0.15); }
 .att-tools { display: flex; align-items: center; gap: 6px; margin-top: 6px; flex-wrap: wrap; }
 .att-pick,
@@ -645,4 +647,20 @@
   background: rgba(146, 64, 14, 0.08);
   padding: 1px 4px;
   border-radius: 4px;
+}
+
+/* Responsive upload layout: two columns on 1024px+ laptops, roomy ring on phones */
+@media (min-width: 1024px) and (max-width: 1180px) {
+  .upload-layout { grid-template-columns: minmax(0, 1fr) 360px; gap: 18px; }
+}
+@media (min-width: 1024px) and (max-width: 1080px) {
+  .page-heading { flex-direction: row; align-items: center; }
+  .heading-actions { flex-wrap: nowrap; flex-shrink: 0; }
+  .heading-actions .ghost-btn { white-space: nowrap; }
+}
+@media (max-width: 600px) {
+  .unified-dropzone { padding-inline: 12px; }
+  .biometric-stage { width: min(248px, calc(100% - 84px)); height: auto; aspect-ratio: 1; }
+  .drop-card, .summary-card { padding: 14px; }
+  .att-row.slot .att-thumb { width: 38px; height: 38px; }
 }

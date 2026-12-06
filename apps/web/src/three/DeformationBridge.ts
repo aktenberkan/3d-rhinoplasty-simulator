@@ -16,7 +16,7 @@ export interface DeformationBridge {
   /** Turkish note for the panel: why it is unavailable, or what it is running on. */
   readonly reason: string;
   /** 'mock' = demo head with hand-placed demo masks; 'template' = template sidecar; 'api' = real artifacts. */
-  readonly source: 'mock' | 'template' | 'api' | null;
+  readonly source: 'mock' | 'template' | 'api' | 'experimental_preview' | null;
   /** Why a single tool cannot be moved right now (null = usable). */
   toolBlock(key: CoreKey): string | null;
   /** Per-vertex weight (0..1) of the region a tool moves, for the on-model highlight; null = unknown. */

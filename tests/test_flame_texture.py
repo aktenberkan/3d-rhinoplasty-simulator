@@ -344,3 +344,25 @@ def test_hybrid_mask_composition_gating_clothing_rejection_and_ear_neutral_fallb
     assert cov["region_coverage"]["ears"] == 0.0
     # Unobserved ear chart (face index 3 -> tile col=1, row=1 -> pixels 16..32, 16..32) stays neutral gray 128.
     np.testing.assert_array_equal(tex[16:32, 16:32], np.full((16, 16, 3), 128, np.uint8))
+
+
+def test_original_photo_sampling_uses_pixel_center_transform_without_changing_visibility():
+    from ai.flame2023.texture_projection import bilinear
+
+    faces = np.array([[0, 1, 2]])
+    vertices = np.array([[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]])
+    projected = np.array([[2., 2., 0.], [25., 2., 0.], [2., 25., 0.]])
+    working = np.zeros((32, 32, 3), dtype=np.uint8)
+    y, x = np.mgrid[:64, :64]
+    original = np.stack((3 * x, 3 * y, np.full_like(x, 23)), -1).astype(np.uint8)
+    uv, exported, _, size = triangle_atlas(faces)
+    view = dict(image=working, vertices=vertices, projected=projected, name='front')
+    old, old_coverage = bake(faces, uv, exported, size, [view])
+    updated, new_coverage = bake(faces, uv, exported, size, [dict(view, source_image=original)])
+    assert old_coverage == new_coverage
+    bary = np.array([5 / 11, 3 / 11, 3 / 11])
+    xy = (bary @ projected)[:2]
+    expected = bilinear(original, ((xy + .5) * 2 - .5)[None])[0]
+    actual = bilinear(updated, ((bary @ uv) * size - .5)[None])[0]
+    np.testing.assert_allclose(actual, expected, atol=1.1)
+    assert not np.array_equal(old, updated)

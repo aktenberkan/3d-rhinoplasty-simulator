@@ -3,6 +3,7 @@
 // angle buttons, orbit and zoom always stay in sync (TASK_PACKAGE_B: side-by-side + curtain).
 import { ArrowLeftRight, Columns2, FileOutput, FlaskConical, Grid2x2, Link2, Printer, SlidersHorizontal, UserCheck } from 'lucide-react';
 import { useCallback, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
+import { fileUrl } from '../../api/client';
 import { Topbar } from '../../components/Topbar';
 import { ViewerErrorBoundary, ViewerOverlay } from '../../components/ViewerStatus';
 import { AttenuationNote, DeformErrorNote, attenuationSummary } from '../../components/DeformNotes';
@@ -76,8 +77,9 @@ function CurtainDivider({ value, onChange }: { value: number; onChange(v: number
 }
 
 export function ComparePage({ edit }: { edit: EditedModel }) {
-  const { params, setStep, result } = useSimulation();
+  const { params, setStep, result, textureView } = useSimulation();
   const { model, source, isDemo, localLabel, bridge, afterPositions, deformError, safetyReport } = edit;
+  const normalized = bridge.source === 'experimental_preview';
   const [mode, setMode] = useState<Mode>('sbs');
   const [camera, setCamera] = useState<Request<CameraKey>>({ value: 'front', nonce: 1 });
   const [curtain, setCurtain] = useState(0.5);
@@ -174,6 +176,11 @@ export function ComparePage({ edit }: { edit: EditedModel }) {
                 shading="texture"
                 camera={camera}
                 zoom={zoom}
+                textureOverrideUrl={
+                  textureView === 'completed' && result?.artifacts?.texture_completed
+                    ? fileUrl(result.artifacts.texture_completed)
+                    : null
+                }
               />
             )}
           </ViewerErrorBoundary>
@@ -202,7 +209,9 @@ export function ComparePage({ edit }: { edit: EditedModel }) {
           <span className="delta-meta">
             {localLabel && <span className="demo-note">{localLabel.split(' • ')[0]} • </span>}
             {result?.experimental
-              ? 'Deneysel salt-okunur önizleme • Ölçek: null'
+              ? normalized
+                ? 'Deneysel normalize görsel önizleme • Ölçek: null'
+                : 'Deneysel salt-okunur önizleme • Ölçek: null'
               : bridge.source === 'api' && bridge.mmToWorld === null
                 ? 'Ölçek kalibre edilmedi (yalnızca rotasyon)'
                 : isDemo
@@ -224,7 +233,7 @@ export function ComparePage({ edit }: { edit: EditedModel }) {
               <div className="delta-chip" key={k}>
                 <span>{TOOL_BY_KEY[k].label}</span>
                 <strong>
-                  {formatValue(TOOL_BY_KEY[k], params[k])}
+                  {formatValue(TOOL_BY_KEY[k], params[k], normalized)}
                   {attenuated && WIDTH.includes(k) && <em className="nominal-tag" title="İstenen değer; mesh güvenliği için daha az uygulandı"> istenen</em>}
                 </strong>
               </div>

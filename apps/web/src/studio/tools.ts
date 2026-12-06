@@ -87,10 +87,23 @@ export function isNearLimit(t: ToolDef, v: number): boolean {
   return v < r.min - 1e-9 || v > r.max + 1e-9;
 }
 
-/** Turkish number format with a real minus sign: +1,5 mm · −2 mm · 0 mm · 40% */
-export function formatValue(t: ToolDef, v: number): string {
-  if (v === 0) return '0' + t.unit;
+/**
+ * A typed value ("1,5", "-2", "−0.4") clamped to the tool's range and snapped to its step.
+ * Null when the text is not a number.
+ */
+export function parseToolValue(t: ToolDef, text: string): number | null {
+  const x = Number(text.trim().replace(',', '.').replace('−', '-').replace(/\s*(mm|birim|°|%)$/i, ''));
+  if (!text.trim() || !Number.isFinite(x)) return null;
+  const clamped = Math.min(t.max, Math.max(t.min, x));
+  const decimals = (String(t.step).split('.')[1] ?? '').length;
+  return Number((Math.round((clamped - t.min) / t.step) * t.step + t.min).toFixed(decimals)) + 0;
+}
+
+/** Turkish number format with a real minus sign: +1,5 mm · −2 mm · 0 mm · 40% (or normalized preview units). */
+export function formatValue(t: ToolDef, v: number, normalized = false): string {
+  const unit = normalized && t.unit === ' mm' ? ' birim' : t.unit;
+  if (v === 0) return '0' + unit;
   if (t.unit === '%') return Math.round(v) + '%';
   const sign = v > 0 ? '+' : '−';
-  return sign + Math.abs(v).toFixed(1).replace(/\.0$/, '').replace('.', ',') + t.unit;
+  return sign + Math.abs(v).toFixed(1).replace(/\.0$/, '').replace('.', ',') + unit;
 }

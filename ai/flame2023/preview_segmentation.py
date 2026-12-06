@@ -137,7 +137,7 @@ def flame_surface_regions(v_template: np.ndarray, faces: np.ndarray) -> np.ndarr
         & (c[:, 1] > -0.042)
         & (c[:, 1] < 0.045)
     )
-    neck = (~ears) & ((c[:, 1] < -0.088) | ((c[:, 1] < -0.056 + 0.52 * (0.015 - c[:, 2])) & (c[:, 2] < 0.015)))
+    neck = (~ears) & ((c[:, 1] < -0.088) | ((c[:, 1] < -0.068 + 0.34 * (0.015 - c[:, 2])) & (c[:, 2] < 0.015)))
     scalp = (~ears) & (~neck) & ((c[:, 1] > 0.072) | (c[:, 2] < -0.028))
     region = np.full(len(faces), SURFACE_REGION_FACE, dtype=np.int32)
     region[ears] = SURFACE_REGION_EARS
@@ -193,6 +193,7 @@ def compose_hybrid_region_masks(
     others = probs[..., IDX_OTHERS]
 
     scale = min(1.0, min(h, w) / 128.0)
+    res_scale = max(min(h, w) / 256.0, 0.25)
     erode_head = max(1, int(round(4 * scale)))
     erode_bad = max(1, int(round(5 * scale)))
     feather_px = max(1.5, 5.0 * scale)
@@ -208,10 +209,35 @@ def compose_hybrid_region_masks(
     face_highres = tess_mask * np.clip((face_skin + 0.35 * hair + 0.50 * body_skin) / 0.35, 0.0, 1.0)
     face_border = np.clip(face_skin + 0.85 * hair + 0.55 * body_skin, 0.0, 1.0)
 
-    face_mask = (np.maximum(face_highres, face_border) * fg_gate).astype(np.float32)
-    ear_mask = (np.clip(body_skin + face_skin + 0.70 * hair, 0.0, 1.0) * fg_gate).astype(np.float32)
-    scalp_mask = (np.clip(hair + 0.55 * face_skin + 0.45 * body_skin, 0.0, 1.0) * fg_gate).astype(np.float32)
-    neck_mask = (np.clip(body_skin + 0.85 * face_skin, 0.0, 1.0) * fg_gate).astype(np.float32)
+    # SelfieMulticlass outputs 256x256 logits upsampled to working size: scale clothes/backdrop erosion proportionally.
+    clothes_erode = max(2, int(round(6.0 * res_scale)))
+    outer_erode = max(2, int(round(3.5 * res_scale)))
+    no_clothes_strict = erode_soft_mask(
+        1.0 - clothes, threshold=0.85, erode_px=clothes_erode, feather_px=max(2.0, 5.0 * res_scale)
+    )
+    no_bad_outer = erode_soft_mask(
+        1.0 - bad_fg, threshold=0.75, erode_px=outer_erode, feather_px=max(2.0, 4.0 * res_scale)
+    )
+    no_clothes_soft = (1.0 - np.clip(clothes * 5.0, 0.0, 1.0)).astype(np.float32)
+    face_mask = (np.maximum(face_highres, face_border) * fg_gate * no_clothes_soft).astype(np.float32)
+    ear_mask = (
+        np.clip(body_skin + face_skin + 0.65 * hair, 0.0, 1.0)
+        * fg_gate
+        * no_bad_outer
+        * no_clothes_soft
+        * (others < 0.08)
+    ).astype(np.float32)
+    scalp_mask = (
+        np.clip(hair + 0.45 * face_skin + 0.35 * body_skin, 0.0, 1.0) * fg_gate * no_bad_outer * no_clothes_soft
+    ).astype(np.float32)
+    neck_mask = (
+        np.clip(body_skin + 0.85 * face_skin, 0.0, 1.0)
+        * fg_gate
+        * no_clothes_strict
+        * no_bad_outer
+        * (bg < 0.06)
+        * (others < 0.05)
+    ).astype(np.float32)
 
     return {
         SURFACE_REGION_FACE: face_mask,

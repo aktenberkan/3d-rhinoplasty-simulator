@@ -59,6 +59,18 @@ def manual_observation(document, row, mapping, image_shape, *, allow_unverified=
         right = mapping.names.index("eye_outer_right")
         if visible[left] and visible[right]:
             iod = float(np.linalg.norm(target[left] - target[right]))
+    normalizer_source = "visible_outer_eye_distance" if iod is not None else None
+    anchors = view.get("normalizer_anchors")
+    if anchors is not None:
+        if anchors != ["nasion", "chin"] or any(name not in mapping.names for name in anchors):
+            raise ValueError("unsupported_manual_normalizer_anchors")
+        indices = [mapping.names.index(name) for name in anchors]
+        if not all(visible[index] for index in indices):
+            raise ValueError("manual_normalizer_anchors_must_be_visible")
+        iod = float(np.linalg.norm(target[indices[0]] - target[indices[1]]))
+        if iod <= 0 or not np.isfinite(iod):
+            raise ValueError("invalid_manual_normalizer")
+        normalizer_source = "manual_nasion_chin_distance_not_metric_depth"
     fully_reviewed = (
         approved
         and view.get("review_status") == "approved"
@@ -70,6 +82,7 @@ def manual_observation(document, row, mapping, image_shape, *, allow_unverified=
         target=target,
         visible=visible,
         normalizer=iod,
+        normalizer_source=normalizer_source,
         yaw_deg=float(yaw),
         source="manual_2d",
         review_status="approved" if fully_reviewed else "unverified",

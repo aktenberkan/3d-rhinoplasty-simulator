@@ -31,7 +31,9 @@ from services.api.preview_app import create_preview_app, parse_loopback_origins
 from tests.test_api import post
 
 
-def _write_fake_preview_artifacts(out_dir: Path, *, production_allowed=False, mm_to_world=None, include_regions=False):
+def _write_fake_preview_artifacts(
+    out_dir: Path, *, production_allowed=False, mm_to_world=None, include_regions=False
+):
     mesh = trimesh.creation.icosphere(subdivisions=1)
     uv = np.column_stack(((mesh.vertices[:, 0] + 1) / 2, (mesh.vertices[:, 1] + 1) / 2))
     mesh.visual = trimesh.visual.texture.TextureVisuals(uv=uv, image=Image.new("RGB", (8, 8), "tan"))
@@ -275,7 +277,9 @@ def test_duplicate_photo_rejection_without_detector(tmp_path, monkeypatch):
     adapter = Flame2023LocalPreviewAdapter(allow_unverified=True)
     # Stub initialized internals so duplicate check executes without model files.
     adapter.model = object()
-    adapter.detector = SimpleNamespace(observe=lambda rgb: {"valid": False, "face_count": 0, "problems": ["expected_exactly_one_face"]})
+    adapter.detector = SimpleNamespace(
+        observe=lambda rgb: {"valid": False, "face_count": 0, "problems": ["expected_exactly_one_face"]}
+    )
     adapter.mapping = SimpleNamespace(nose=np.array([True, False, False, False, False, False]))
     adapter.arrays = {"f": np.zeros((1, 3), dtype=np.int64), "v_template": np.zeros((1, 3))}
     adapter.metadata = {}
@@ -319,7 +323,9 @@ def test_real_flame_preview_api_roundtrip(tmp_path, monkeypatch):
     task_path = Path(os.getenv("FACE_LANDMARKER_PATH", "/tmp/face_landmarker.task"))
     mapping_path = Path("/tmp/flame2023-private/nose-review/mapping.unverified.v1.json")
     manifest_path = Path("/tmp/flame2023-private/manifest.json")
-    if not (model_path.is_file() and task_path.is_file() and mapping_path.is_file() and manifest_path.is_file()):
+    if not (
+        model_path.is_file() and task_path.is_file() and mapping_path.is_file() and manifest_path.is_file()
+    ):
         pytest.skip("private local FLAME preview assets missing")
 
     manifest = json.loads(manifest_path.read_text())
@@ -377,7 +383,10 @@ def test_real_flame_preview_api_roundtrip(tmp_path, monkeypatch):
             assert meta_res["person_conditioned"] is True
             assert meta_res["shape_norm"] > 0.1
             assert meta_res["texture"]["photo_space_masking"] is True
-            assert meta_res["texture"]["photo_fraction"] > 0.30
+            # Connected charts allocate by physical surface area, including the
+            # unobserved posterior, rather than giving every tiny face equal area.
+            assert meta_res["texture"]["photo_fraction"] > 0.10
+            assert meta_res["texture"]["region_coverage"]["face"] > 0.30
             assert meta_res["nose_refinement"] == "disabled_pending_reviewed_holdout_gain"
             assert meta_res["mesh_integrity"]["collapsed_faces"] == 0
             assert meta_res["mesh_integrity"]["inverted_relative_to_reference"] == 0
@@ -387,7 +396,9 @@ def test_real_flame_preview_api_roundtrip(tmp_path, monkeypatch):
             from geometry.export import load_editable_glb
 
             _, mesh = load_editable_glb(io.BytesIO(glb_res.content))
-            assert len(mesh.vertices) == 29928 and len(mesh.faces) == 9976
+            assert 5023 <= len(mesh.vertices) < 29928 and len(mesh.faces) == 9976
+            assert meta_res["texture"]["uv_atlas"]["method"] == "xatlas_connected_charts"
+            assert meta_res["texture"]["uv_atlas"]["face_order_preserved"] is True
         assert not list((tmp_path / "inputs").glob("*"))
         assert not (tmp_path / "diag_capture").exists()
     finally:
@@ -401,7 +412,9 @@ def test_diagnostic_capture_refuses_git_and_captures_when_enabled(tmp_path, monk
     task_path = Path(os.getenv("FACE_LANDMARKER_PATH", "/tmp/face_landmarker.task"))
     mapping_path = Path("/tmp/flame2023-private/nose-review/mapping.unverified.v1.json")
     manifest_path = Path("/tmp/flame2023-private/manifest.json")
-    if not (model_path.is_file() and task_path.is_file() and mapping_path.is_file() and manifest_path.is_file()):
+    if not (
+        model_path.is_file() and task_path.is_file() and mapping_path.is_file() and manifest_path.is_file()
+    ):
         pytest.skip("private local FLAME preview assets missing")
     manifest = json.loads(manifest_path.read_text())
     archive_path = Path(manifest["archive_path"])
@@ -474,7 +487,7 @@ def test_preview_mapping_resolution_and_landmark_weights(tmp_path, monkeypatch):
     monkeypatch.delenv("FLAME_PREVIEW_LANDMARK_MAPPING", raising=False)
     monkeypatch.delenv("FLAME_FIT_CONFIG", raising=False)
     cfg = preview_fit_config()
-    assert cfg.shape_prior == pytest.approx(3e-4)
+    assert cfg.shape_prior == pytest.approx(1e-4)
     assert cfg.expression_prior == pytest.approx(3e-3)
     vis = torch.ones((2, 6), dtype=torch.float32)
     weighted = apply_preview_landmark_weights(
@@ -649,7 +662,9 @@ def test_estimate_preview_visibility_retains_profile_nasal_ridge_and_hides_far_s
     assert mapping.experimental_unverified is True
     assert doc.get("production_allowed") is False
     model = FlameModel(
-        arrays, identity_components=meta["identity_components"], basis_layout_source=meta["basis_layout_source"]
+        arrays,
+        identity_components=meta["identity_components"],
+        basis_layout_source=meta["basis_layout_source"],
     )
     R = yaw_matrix(-65.5).numpy()
     vr = arrays["v_template"] @ R.T
@@ -659,7 +674,73 @@ def test_estimate_preview_visibility_retains_profile_nasal_ridge_and_hides_far_s
         det_xy[row["detector_index"]] = xy[row["vertex_index"]]
     vis = estimate_preview_visibility(model, mapping, det_xy, -65.5)
     by_name = dict(zip(mapping.names, vis))
-    for nose_mid in ("nasion", "nose_rhinion", "nose_dorsum_lower", "nose_supratip", "pronasale", "subnasale"):
+    for nose_mid in (
+        "nasion",
+        "nose_rhinion",
+        "nose_dorsum_lower",
+        "nose_supratip",
+        "pronasale",
+        "subnasale",
+    ):
         assert by_name[nose_mid] == 1.0
     for far_side in ("eye_outer_right", "alare_right", "gonion_right", "zygoma_right"):
         assert by_name[far_side] == 0.0
+
+
+@pytest.mark.parametrize("preview_details", [False, True])
+def test_required_rejection_evidence_is_preview_only(photos, tmp_path, preview_details):
+    from ai.flame2023.preview_adapter import PreviewViewRejected
+
+    states = {
+        "front": {
+            "state": "provided_but_rejected",
+            "issues": ["blurred_face"],
+            "hint": "Daha net bir fotoğraf yükleyin.",
+        },
+        "right_profile": {"state": "not_provided", "issues": [], "hint": None},
+    }
+
+    class RejectedAdapter:
+        def reconstruct_subject(self, **kwargs):
+            raise PreviewViewRejected("Ön fotoğraf bulanık.", states)
+
+    app = create_app(
+        adapter=RejectedAdapter(),
+        runtime_root=tmp_path / "inputs",
+        outputs_root=tmp_path / "outputs",
+        detailed_invalid_view_messages=preview_details,
+    )
+    with TestClient(app) as client:
+        result = post(client, photos)
+        error = client.get("/api/v1/jobs/" + result.json()["job_id"]).json()["error"]
+        assert error["code"] == "invalid_view"
+        if preview_details:
+            assert error["preview_view_states"] == states
+        else:
+            assert "preview_view_states" not in error
+    assert list((tmp_path / "inputs").iterdir()) == []
+    assert list((tmp_path / "outputs").iterdir()) == []
+
+
+def test_actual_required_rejection_states_redact_observations(tmp_path):
+    from ai.flame2023.preview_adapter import PreviewViewRejected
+
+    paths = []
+    for i in range(3):
+        path = tmp_path / f"photo_{i}.png"
+        Image.new("RGB", (320, 400), (100 + i * 20, 120, 130)).save(path)
+        paths.append(path)
+    adapter = Flame2023LocalPreviewAdapter()
+    adapter._initialize = lambda: None
+    adapter.mapping = SimpleNamespace(nose=np.array([True, False]))
+    adapter.detector = SimpleNamespace(
+        observe=lambda rgb: dict(valid=False, problems=["expected_exactly_one_face"], face_count=0)
+    )
+    with pytest.raises(PreviewViewRejected) as caught:
+        adapter.reconstruct_subject(*paths, output_dir=tmp_path / "result")
+    states = caught.value.preview_view_states
+    assert states["front"]["state"] == "provided_but_rejected"
+    assert states["front"]["issues"] == ["expected_exactly_one_face"]
+    assert states["right_45"]["issues"] == ["not_evaluated_due_to_required_view_failure"]
+    assert states["right_profile"]["state"] == "not_provided"
+    assert all(set(row) == {"state", "issues", "hint"} for row in states.values())

@@ -53,7 +53,8 @@ function ModelMetaCard() {
 
 /** Step 3: the contract tool values currently applied to the "after" mesh. */
 function ChangesSummary() {
-  const { params } = useSimulation();
+  const { params, result } = useSimulation();
+  const normalized = Boolean(result?.experimental);
   const changed = CORE_KEYS.filter((k) => params[k] !== 0);
   return (
     <div className="summary-mini">
@@ -62,7 +63,7 @@ function ChangesSummary() {
         <div className="mini-pill-list">
           {changed.map((k) => (
             <span className="mini-pill" key={k}>
-              {TOOL_BY_KEY[k].short} {formatValue(TOOL_BY_KEY[k], params[k])}
+              {TOOL_BY_KEY[k].short} {formatValue(TOOL_BY_KEY[k], params[k], normalized)}
             </span>
           ))}
         </div>

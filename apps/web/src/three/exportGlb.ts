@@ -1,5 +1,5 @@
 // Independent export gate remains in place after deformation safety, as in geometry/export.py.
-import { Matrix4, Mesh, type BufferGeometry, type Material, type Texture } from 'three';
+import { ClampToEdgeWrapping, LinearFilter, Matrix4, Mesh, SRGBColorSpace, TextureLoader, type BufferGeometry, type Material, type MeshStandardMaterial, type Texture } from 'three';
 import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { validateMesh } from './deform';
@@ -101,24 +101,38 @@ async function reopenAndCheck(bytes: ArrayBuffer, expected: BufferGeometry, base
 }
 
 /** Immutable baseline + current safe positions; no global self-intersection guarantee. */
-export async function exportModifiedGlb(source: ModelSource, positions: Float32Array): Promise<{ bytes: ArrayBuffer; sha256: string }> {
+export async function exportModifiedGlb(source: ModelSource, positions: Float32Array, textureUrl?: string): Promise<{ bytes: ArrayBuffer; sha256: string }> {
   const base = source.geometry;
   if (!base.index || !(positions instanceof Float32Array)) throw new ExportError('İndeksli mesh ve Float32 konumları gerekli.');
   if (base.attributes.position.itemSize !== 3 || positions.length !== base.attributes.position.array.length) throw new ExportError('Vertex sayısı veya biçimi değişti.');
   const index = base.index.array;
   if (countFlippedFaces(base.attributes.position.array, positions, index)) throw new ExportError('Üçgen ters dönüyor veya çöküyor; dışa aktarılamaz.');
   const geometry = base.clone();
+  let overrideTexture: Texture | undefined;
+  let overrideMaterial: Material | undefined;
   try {
     const baseline = base.attributes.position.array;
     const baselineNormals = base.attributes.normal?.array ?? null;
     updateEditedGeometry(geometry, baseline, baselineNormals, positions, seamGroups(baseline, baselineNormals));
     checkNormals(geometry);
-    const material = singleMaterial(source.material);
+    let material = singleMaterial(source.material);
+    if (textureUrl) {
+      overrideTexture = await new TextureLoader().loadAsync(textureUrl);
+      overrideTexture.flipY = false;
+      overrideTexture.colorSpace = SRGBColorSpace;
+      overrideTexture.minFilter = LinearFilter;
+      overrideTexture.magFilter = LinearFilter;
+      overrideTexture.generateMipmaps = false;
+      overrideTexture.wrapS = overrideTexture.wrapT = ClampToEdgeWrapping;
+      overrideMaterial = material.clone();
+      (overrideMaterial as MeshStandardMaterial).map = overrideTexture;
+      material = overrideMaterial;
+    }
     const mesh = new Mesh(geometry, material); mesh.name = 'modified_head';
     const bytes = await new GLTFExporter().parseAsync(mesh, { binary: true }) as ArrayBuffer;
     await reopenAndCheck(bytes, geometry, base, material);
     return { bytes, sha256: await sha256Hex(bytes) };
-  } finally { geometry.dispose(); }
+  } finally { geometry.dispose(); overrideTexture?.dispose(); overrideMaterial?.dispose(); }
 }
 
 export function downloadBytes(bytes: ArrayBuffer, name: string, type = 'model/gltf-binary') {

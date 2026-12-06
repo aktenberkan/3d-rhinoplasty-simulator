@@ -1,16 +1,20 @@
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { OrbitControls } from '@react-three/drei';
-import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   BufferAttribute,
   BufferGeometry,
+  ClampToEdgeWrapping,
   Color,
+  LinearFilter,
   Mesh,
   MeshBasicMaterial,
   MeshPhysicalMaterial,
   MeshStandardMaterial,
   PMREMGenerator,
+  SRGBColorSpace,
   Spherical,
+  TextureLoader,
   Vector3,
   type InterleavedBufferAttribute,
   type Material,
@@ -67,6 +71,8 @@ interface ViewerProps {
   onBaseline?(mesh: BaselineMesh): void;
   /** Per-vertex weight (0..1) of the selected tool's region, tinted on the "after" mesh; null = none. */
   highlight?: Float32Array | null;
+  /** Optional alternate texture atlas URL (e.g. completed preview) without mutating baseline GLB. */
+  textureOverrideUrl?: string | null;
 }
 
 const HIGHLIGHT = new Color('#168F91');
@@ -175,10 +181,49 @@ function RegionTint({ geometry, weights }: { geometry: BufferGeometry; weights: 
 }
 
 /** Skin look for texture mode: the file's maps on a physical material with a soft sheen, no clearcoat. */
-function useSkinMaterial(source: Material | Material[]) {
+function useSkinMaterial(source: Material | Material[], textureOverrideUrl?: string | null) {
+  const [overrideTex, setOverrideTex] = useState<Texture | null>(null);
+  useEffect(() => {
+    if (!textureOverrideUrl) {
+      setOverrideTex(null);
+      return;
+    }
+    let alive = true;
+    let loaded: Texture | null = null;
+    new TextureLoader().load(
+      textureOverrideUrl,
+      (tex) => {
+        tex.flipY = false;
+        tex.colorSpace = SRGBColorSpace;
+        tex.minFilter = LinearFilter;
+        tex.magFilter = LinearFilter;
+        tex.generateMipmaps = false;
+        tex.wrapS = ClampToEdgeWrapping;
+        tex.wrapT = ClampToEdgeWrapping;
+        tex.needsUpdate = true;
+        loaded = tex;
+        if (alive) setOverrideTex(tex);
+        else tex.dispose();
+      },
+      undefined,
+      () => {
+        if (alive) setOverrideTex(null);
+      },
+    );
+    return () => {
+      alive = false;
+      if (loaded) loaded.dispose();
+    };
+  }, [textureOverrideUrl]);
+
+  const baseMap = useMemo(() => {
+    const src = (Array.isArray(source) ? source[0] : source) as MeshStandardMaterial;
+    return (src as { map?: Texture | null }).map ?? null;
+  }, [source]);
+
   const skin = useMemo(() => {
     const src = (Array.isArray(source) ? source[0] : source) as MeshStandardMaterial;
-    const map = (src as { map?: Texture | null }).map ?? null;
+    const map = baseMap;
     const m = new MeshPhysicalMaterial({
       map,
       normalMap: src.normalMap ?? null,
@@ -194,7 +239,15 @@ function useSkinMaterial(source: Material | Material[]) {
     });
     m.name = 'skin_physical';
     return m;
-  }, [source]);
+  }, [source, baseMap]);
+
+  useEffect(() => {
+    const nextMap = overrideTex ?? baseMap;
+    skin.map = nextMap;
+    skin.color = nextMap ? new Color('#FFFFFF') : skin.color;
+    skin.needsUpdate = true;
+  }, [skin, overrideTex, baseMap]);
+
   // Textures belong to the loaded model (disposed with it); only the wrapper is ours.
   useEffect(() => () => skin.dispose(), [skin]);
   return skin;
@@ -225,11 +278,12 @@ function StudioLights() {
   );
 }
 
-function HeadPair({ data, afterPositions, shading, onBaseline, splitRefs, highlight }: {
+function HeadPair({ data, afterPositions, shading, onBaseline, splitRefs, highlight, textureOverrideUrl }: {
   data: HeadMeshData;
   afterPositions: Float32Array | null;
   shading: Shading;
   highlight: Float32Array | null;
+  textureOverrideUrl?: string | null;
   onBaseline?(mesh: BaselineMesh): void;
   splitRefs: { before: React.RefObject<Mesh>; after: React.RefObject<Mesh> };
 }) {
@@ -265,7 +319,7 @@ function HeadPair({ data, afterPositions, shading, onBaseline, splitRefs, highli
     [],
   );
   useEffect(() => () => clay.dispose(), [clay]);
-  const skin = useSkinMaterial(data.material);
+  const skin = useSkinMaterial(data.material, textureOverrideUrl);
   const material = shading === 'texture' ? skin : clay;
 
   useEffect(
@@ -428,7 +482,7 @@ function LayoutRenderer({ layout, curtain, before, after }: {
   return null;
 }
 
-export function HeadViewer({ model, afterPositions, layout, curtain = 0.5, shading, camera, zoom, onBaseline, highlight = null }: ViewerProps) {
+export function HeadViewer({ model, afterPositions, layout, curtain = 0.5, shading, camera, zoom, onBaseline, highlight = null, textureOverrideUrl = null }: ViewerProps) {
   const before = useRef<Mesh>(null);
   const after = useRef<Mesh>(null);
 
@@ -440,7 +494,7 @@ export function HeadViewer({ model, afterPositions, layout, curtain = 0.5, shadi
       dpr={[1, 2]}
     >
       <StudioLights />
-      <HeadPair data={model} afterPositions={afterPositions} shading={shading} onBaseline={onBaseline} splitRefs={{ before, after }} highlight={highlight} />
+      <HeadPair data={model} afterPositions={afterPositions} shading={shading} onBaseline={onBaseline} splitRefs={{ before, after }} highlight={highlight} textureOverrideUrl={textureOverrideUrl} />
       {/* Pan: right drag / two-finger drag (TASK_PACKAGE_B). Camera presets re-centre the target. */}
       <OrbitControls makeDefault enablePan screenSpacePanning minDistance={MIN_DISTANCE} maxDistance={MAX_DISTANCE} />
       <CameraRig camera={camera} zoom={zoom} />

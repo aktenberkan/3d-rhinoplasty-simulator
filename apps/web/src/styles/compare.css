@@ -245,3 +245,15 @@
 .delta-note { font-size: 11.5px; }
 .delta-note svg { flex: none; width: 15px; height: 15px; margin-top: 1px; }
 .nominal-tag { font-style: normal; font-family: 'DM Sans', sans-serif; font-size: 10px; font-weight: 700; color: #92400E; }
+
+/* Full-viewport desktop layout: zero page scroll, comparison stage fills available height cleanly */
+@media screen and (min-width: 821px) {
+  .main:has(> .compare-card) { height: 100vh; min-height: 640px; padding-bottom: 16px; }
+  .compare-header { margin: 12px 0 10px; flex: none; }
+  .angle-strip { padding: 8px 12px; margin-bottom: 12px; flex: none; }
+  .compare-card { flex: 1; min-height: 0; display: flex; flex-direction: column; padding: 12px; }
+  .compare-stage { flex: 1; height: auto; min-height: 280px; }
+  .delta-card { margin-top: 12px; padding: 12px 16px; flex: none; }
+  .delta-head { margin-bottom: 8px; }
+  .delta-disclaimer { margin-top: 8px; }
+}
