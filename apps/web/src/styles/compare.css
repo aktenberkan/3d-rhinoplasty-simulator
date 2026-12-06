@@ -250,3 +250,9 @@
   .delta-empty { margin-bottom: 4px; }
   .delta-disclaimer { margin-top: 8px; }
 }
+
+/* Icon-only sidebar (<= 1080 px) has no room for the change list; the summary card below the
+   stage shows the same values. */
+@media (max-width: 1080px) {
+  .summary-mini { display: none; }
+}
