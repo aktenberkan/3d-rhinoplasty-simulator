@@ -354,34 +354,37 @@ def test_real_flame_preview_api_roundtrip(tmp_path, monkeypatch):
         runtime_root=tmp_path / "inputs",
         outputs_root=tmp_path / "outputs",
     )
-    with TestClient(app) as client:
-        res = client.post("/api/v1/reconstruct", files=files, data={"consent": "true"})
-        assert res.status_code == 202
-        job_id = res.json()["job_id"]
-        job = client.get(f"/api/v1/jobs/{job_id}").json()
-        assert job["status"] == "ready", job
-        result = client.get(f"/api/v1/jobs/{job_id}/result").json()
-        assert result["capabilities"] == {
-            "editable_mesh": False,
-            "photo_projected_texture": True,
-            "nose_tools": [],
-        }
-        assert result["model"]["scale"]["mm_to_world"] is None
-        assert result["experimental"]["production_allowed"] is False
-        assert result["experimental"]["ground_truth_3d"] is False
+    try:
+        with TestClient(app) as client:
+            res = client.post("/api/v1/reconstruct", files=files, data={"consent": "true"})
+            assert res.status_code == 202
+            job_id = res.json()["job_id"]
+            job = client.get(f"/api/v1/jobs/{job_id}").json()
+            assert job["status"] == "ready", job
+            result = client.get(f"/api/v1/jobs/{job_id}/result").json()
+            assert result["capabilities"] == {
+                "editable_mesh": False,
+                "photo_projected_texture": True,
+                "nose_tools": [],
+            }
+            assert result["model"]["scale"]["mm_to_world"] is None
+            assert result["experimental"]["production_allowed"] is False
+            assert result["experimental"]["ground_truth_3d"] is False
 
-        meta_res = client.get(result["artifacts"]["metadata"]).json()
-        assert meta_res["person_conditioned"] is True
-        assert meta_res["shape_norm"] > 0.1
-        assert meta_res["texture"]["photo_fraction"] > 0.4
-        assert meta_res["nose_refinement"] == "disabled_pending_reviewed_holdout_gain"
-        assert meta_res["mesh_integrity"]["collapsed_faces"] == 0
-        assert meta_res["mesh_integrity"]["inverted_relative_to_reference"] == 0
+            meta_res = client.get(result["artifacts"]["metadata"]).json()
+            assert meta_res["person_conditioned"] is True
+            assert meta_res["shape_norm"] > 0.1
+            assert meta_res["texture"]["photo_fraction"] > 0.4
+            assert meta_res["nose_refinement"] == "disabled_pending_reviewed_holdout_gain"
+            assert meta_res["mesh_integrity"]["collapsed_faces"] == 0
+            assert meta_res["mesh_integrity"]["inverted_relative_to_reference"] == 0
 
-        glb_res = client.get(result["artifacts"]["baseline_glb"])
-        assert glb_res.status_code == 200
-        from geometry.export import load_editable_glb
+            glb_res = client.get(result["artifacts"]["baseline_glb"])
+            assert glb_res.status_code == 200
+            from geometry.export import load_editable_glb
 
-        _, mesh = load_editable_glb(io.BytesIO(glb_res.content))
-        assert len(mesh.vertices) == 29928 and len(mesh.faces) == 9976
-    assert not list((tmp_path / "inputs").glob("*"))
+            _, mesh = load_editable_glb(io.BytesIO(glb_res.content))
+            assert len(mesh.vertices) == 29928 and len(mesh.faces) == 9976
+        assert not list((tmp_path / "inputs").glob("*"))
+    finally:
+        app.state.adapter.close()

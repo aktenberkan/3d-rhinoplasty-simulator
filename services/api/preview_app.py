@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import tempfile
@@ -195,6 +196,11 @@ class LazyFlameLocalPreviewAdapter:
                 raise AdapterUnavailable("flame_runtime_missing") from exc
             raise
 
+    def close(self):
+        if self._adapter is not None:
+            self._adapter.close()
+            self._adapter = None
+
 
 def create_preview_app(
     *,
@@ -208,8 +214,9 @@ def create_preview_app(
     if any(urlparse(origin).hostname not in {"localhost", "127.0.0.1"} for origin in origins) or "*" in origins:
         raise ValueError("local preview CORS must remain loopback-only")
     default_root = Path(tempfile.gettempdir()) / "flame2023-private" / "preview-runtime"
-    return create_app(
-        adapter=adapter if adapter is not None else LazyFlameLocalPreviewAdapter(),
+    active_adapter = adapter if adapter is not None else LazyFlameLocalPreviewAdapter()
+    app = create_app(
+        adapter=active_adapter,
         runtime_root=runtime_root or os.getenv("NOSE_PREVIEW_RUNTIME_ROOT", str(default_root / "inputs")),
         outputs_root=outputs_root or os.getenv("NOSE_PREVIEW_OUTPUTS_ROOT", str(default_root / "outputs")),
         allowed_origins=origins,
@@ -222,3 +229,17 @@ def create_preview_app(
             "banner": EXPERIMENTAL_BANNER,
         },
     )
+    previous_lifespan = app.router.lifespan_context
+
+    @contextlib.asynccontextmanager
+    async def lifespan(target_app):
+        async with previous_lifespan(target_app):
+            try:
+                yield
+            finally:
+                close_fn = getattr(active_adapter, "close", None)
+                if close_fn is not None:
+                    close_fn()
+
+    app.router.lifespan_context = lifespan
+    return app

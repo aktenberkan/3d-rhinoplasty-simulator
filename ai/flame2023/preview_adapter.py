@@ -237,6 +237,12 @@ class Flame2023LocalPreviewAdapter:
         self.model = model
         self.detector = detector
 
+    def close(self):
+        if self.detector is not None:
+            self.detector.close()
+            self.detector = None
+        self.model = None
+
     def reconstruct_subject(
         self,
         front_path,
