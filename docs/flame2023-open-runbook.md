@@ -203,11 +203,29 @@ reference-triangle area ratio >=0.05, a barrier and bounded coefficient backtrac
 recorded in `FitConfig`. This preserves topology and valid orientation without a
 mean-template fallback; global self-intersection and likeness remain separate gates.
 
+## Local experimental real-photo preview
+
+For local private testing with personal photos (`front`, `right_45`, `left_45`, optional
+profiles) using the unverified candidate mapping in strict read-only mode, see
+`docs/flame-local-preview.md` and run `./scripts/start_flame_preview.sh`. This uses the
+isolated `services.api.compose_flame_preview:app` on `127.0.0.1:8001` and never alters
+`services.api.compose_ai:app` production gates.
+
+Generate or refresh Berkan's offline review hub (`review_pack.html`, zero external requests):
+
+```bash
+python -m scripts.build_flame_review_pack
+```
+
 ## C / RTX 5070, Windows + WSL2
 
 No SSH/GPU access is currently available. These are commands to run later, not measured
 GPU results. Inspect C's versions and create a separate environment; never downgrade
 the established FaceVerse environment.
+
+- Target branch: `experiment/flame2023-open-pipeline` (push latest commit before pulling on C's host)
+- Official model binary: `flame2023_Open.pkl`, SHA-256 `e75a0990728ba038c7da2a420ae4396f7ddd7781366c13026066c5b24f127623`
+- Landmarker bundle: `face_landmarker.task`, SHA-256 `64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff`
 
 ```bash
 nvidia-smi
@@ -218,15 +236,21 @@ uv pip install --python "$PY" torch==2.7.1 --index-url https://download.pytorch.
 uv pip install --python "$PY" -r requirements-api.txt -r requirements-flame.in pytest==8.4.2 httpx==0.28.1
 uv pip check --python "$PY"
 export FLAME_MODEL_PATH=/private/models/flame2023_Open.pkl
+export FACE_LANDMARKER_PATH=/private/models/face_landmarker.task
 "$PY" -m scripts.check_flame_environment
 "$PY" -m pytest -q
-# Run the identical frozen config/subject set from above with --device cuda.
-# Fresh process for cold run, then repeated subject in the same API process for warm run.
+# Run the identical frozen config/subject set from the Mac benchmark on CUDA:
+"$PY" -m scripts.benchmark_flame_london /private/data/london/manifest.json \
+  --observations /private/data/london/qa \
+  --mapping /private/review/mapping.unverified.v1.json --allow-unverified \
+  --limit 3 --steps 180 --device cuda --texture --output /private/qa/flame-cuda-benchmark
+# Fresh process for cold run, then repeated subject in the same API/preview process for warm run.
 ```
 
 Log `nvidia-smi`, GPU/driver, Torch/CUDA versions, exact code commit/model hash, fit
-config, cold initialization, warm fitting, texture/export, peak RAM/VRAM and upload-to-
-editable viewer time. Do not call a 160-step fitter timer an upload-to-editable time.
+config, cold initialization, warm fitting, texture baking, GLB export, peak RAM/VRAM,
+and true upload-to-editable/viewer-ready time into `/private/qa/flame-cuda-benchmark/report.json`.
+Do not call a 160/180-step fitter timer an upload-to-editable time.
 Use 1 worker and batch size 1 initially; accepted likeness must precede speed claims.
 
 ## API + frontend after review

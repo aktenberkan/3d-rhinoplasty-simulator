@@ -484,3 +484,69 @@ mutation isolation and analytic angular weighting/unchanged coverage. Full actua
 Python suite **248 passed,2 skipped**, one expected width warning. Private actual CLI
 legacy rejection emitted no GLB and stored its failure. Surface/ROI approval, reviewed
 profile/iris observations, likeness, calibrated scale and RTX5070 acceptance remain open.
+
+
+## Gaze experiment closure, isolated local real-photo preview, and review pack
+
+Resumed from `6bb6e3a` after preserving the interrupted gaze-refinement files in a
+private local checkpoint (`/tmp/flame2023-private/resume-checkpoint-20261206/`).
+
+### P1: Gaze registration experiment closed as diagnostic-only
+
+`ai/flame2023/gaze.py`, `scripts/flame_gaze_mapping_qa.py`, and
+`scripts/refine_flame_gaze_checkpoint.py` separate static skin-component landmarks from
+rigid eyeball components (`eye_outer_right` moved from eyeball component 2 to skin
+component 0, displacement `0.000744` model units) and fit yaw/pitch-only gaze angles
+toward MediaPipe iris centers (`468`, `473`). `tests/test_flame_gaze.py` now includes an
+actual `flame2023_Open.pkl` asset test verifying the three connected components, `+Z`
+component ray intersections, and bit-identical preservation of `identity`, `expression`,
+`log_scale`, `translation`, non-gaze joints, eye roll, and hidden eye slots (`11 passed`
+in `tests/test_flame_gaze.py`).
+
+Private checkpoint replay `/tmp/flame2023-private/gaze-fit-v2/report.json` reduced
+training-view iris distances from `5.86–13.90 px` to `<0.025 px` across visible
+front/oblique eyes while keeping the hidden left eye in `right_profile` unchanged
+(`16.41 px`). Because eyeball rotation alone does not correct eyelid/socket geometry or
+unreviewed correspondence, gaze refinement remains strictly diagnostic (`production_allowed=false`)
+and is not enabled in the production or preview fitting path.
+
+### P0/P5: Isolated local real-photo preview and E2E browser verification
+
+Added an isolated local-only preview path without weakening any production guard in
+`services/api/compose_ai.py`, `services/api/results.py`, or `ai/flame2023/adapter.py`:
+
+- Backend: `ai/flame2023/preview_adapter.py`, `services/api/preview_app.py`,
+  `services/api/compose_flame_preview.py`, `scripts/cleanup_flame_preview.py`, and
+  `scripts/start_flame_preview.sh` (with minimal opt-in hooks in `services/api/main.py`).
+  Requires `FLAME_ENABLE_LOCAL_UNVERIFIED_PREVIEW=1`, binds loopback only (`127.0.0.1`),
+  rejects wildcard/non-loopback CORS, enforces duplicate/brightness/yaw/aspect-ratio-preserving
+  validation, keeps `nose_aware=False`, returns read-only GLBs (`editable_mesh=false`,
+  `nose_tools=[]`, `mm_to_world=null`, `production_allowed=false`, `ground_truth_3d=false`),
+  and labels everything `EXPERIMENTAL — UNVERIFIED ANATOMICAL MAPPING`.
+- Frontend: `FLAME Deneysel Önizleme` UI integration in `apps/web/src/` showing the
+  experimental warning banner, local privacy note, optional ±90° pick buttons, real-stage
+  progress, read-only studio metadata panel, and disabled mm/degree sliders.
+- E2E browser verification (`apps/web/scripts/flame-qa/check-preview-e2e.mjs`) on
+  consented development subject `subject_e50f9ace999f` (`front`, `right_45`, `left_45`,
+  `right_profile`, Apple M4 `FLAME_DEVICE=cpu`):
+  - `upload_to_ready_ms`: **8364 ms**; `upload_to_viewer_ms`: **8583 ms**.
+  - `total_backend_ms`: **6729.07 ms** (`model_init_ms`: 336.90 ms,
+    `multiview_fit_ms`: 1553.22 ms, `texture_ms`: 2899.59 ms, `export_ms`: 763.78 ms).
+  - `shape_norm`: `11.49` (person-conditioned; `0` collapsed/inverted faces, `0` invalid normals).
+  - `photo_fraction`: **65.19%** (`507225 / 778128` occupied texels; `34.81%` neutral gray unobserved).
+  - `0` page/console errors, `0` external requests, `0` leftover input files.
+  - Visual inspection of rendered captures confirms recognizable face silhouette and nasal
+    shape, while expected limitations remain visible (oblique iris blending ghosting and gray
+    unseen regions behind ears/back of head).
+- Negative production check confirmed `services.api.compose_ai:app` still fails with
+  `adapter_unavailable` (HTTP 409) even when `FLAME_ENABLE_LOCAL_UNVERIFIED_PREVIEW=1` is set.
+
+### P2: Berkan's human review pack
+
+Added `scripts/build_flame_review_pack.py` and generated the offline review hub at
+`/tmp/flame2023-private/nose-review/review_pack.html` linking all six nasal landmark
+sheets, surface picker, compiled ROI/six-tool sheets, gaze/eye diagnostics, manual 2D
+panel, and real-photo E2E browser captures alongside candidate vertex/face/barycentric
+coordinates and the human approval checklist. All correspondences, visibility weights,
+ROI masks, and `mm_to_world` remain `unverified` and `production_allowed=false`.
+
