@@ -77,6 +77,33 @@ def test_experimental_fusion_flag_passes_validator(tmp_path, monkeypatch):
     assert meta["geometry_source"] != "front_view_fit"
 
 
+def test_experimental_geometry_fit_flag_passes_validator(tmp_path, monkeypatch):
+    from ai.reconstruct import FaceVerseAdapter
+    from services.api.results import validate_result
+    from services.api.storage import ArtifactStore
+
+    monkeypatch.delenv("RHINO_MULTIVIEW_FUSION", raising=False)
+    monkeypatch.setenv("RHINO_GEOMETRY_FIT", "multiview")
+    res = FaceVerseAdapter(policy=_wide_policy()).reconstruct_subject(
+        IMG, IMG, IMG, output_dir=str(tmp_path / "g1")
+    )
+    validate_result(res, "g1", ArtifactStore(tmp_path))
+    meta = json.loads((tmp_path / "g1/reconstruction_metadata.json").read_text())
+    assert meta["geometry_source"] == "front_view_fit"  # no profile photos: shape stays the front fit
+    assert meta["geometry_fit"]["mode"] == "multiview"
+    assert meta["geometry_views"] == ["front"]
+    assert meta["multiview_fusion"] == "off"
+
+
+def test_geometry_fit_and_fusion_flags_are_exclusive(tmp_path, monkeypatch):
+    from ai.reconstruct import FaceVerseAdapter
+
+    monkeypatch.setenv("RHINO_GEOMETRY_FIT", "multiview")
+    monkeypatch.setenv("RHINO_MULTIVIEW_FUSION", "id_weighted")
+    with pytest.raises(ValueError, match="cannot both be on"):
+        FaceVerseAdapter(policy=_wide_policy()).reconstruct_subject(IMG, IMG, IMG, output_dir=str(tmp_path / "x"))
+
+
 def test_backend_validate_result_accepts_output(result):
     from services.api.results import validate_result
     from services.api.storage import ArtifactStore
@@ -197,3 +224,38 @@ def test_segmentation_flag_without_model_fails_loudly(tmp_path, monkeypatch):
         rec.FaceVerseAdapter(policy=_wide_policy()).reconstruct_subject(
             IMG, IMG, IMG, output_dir=str(tmp_path / "x")
         )
+
+
+def test_experimental_head_fit_keeps_face_and_contract(tmp_path, monkeypatch):
+    from ai.head_fit import N_HEAD, free_weight
+    from ai.reconstruct import FaceVerseAdapter, get_runner
+    from geometry.export import load_editable_glb
+    from services.api.results import validate_result
+    from services.api.storage import ArtifactStore
+
+    monkeypatch.delenv("RHINO_MULTIVIEW_FUSION", raising=False)
+    monkeypatch.setenv("RHINO_GEOMETRY_FIT", "multiview")
+    monkeypatch.delenv("RHINO_HEAD_FIT", raising=False)
+    FaceVerseAdapter(policy=_wide_policy()).reconstruct_subject(IMG, IMG, IMG, output_dir=str(tmp_path / "a"))
+    monkeypatch.setenv("RHINO_HEAD_FIT", "silhouette")
+    res = FaceVerseAdapter(policy=_wide_policy()).reconstruct_subject(IMG, IMG, IMG, output_dir=str(tmp_path / "b"))
+    validate_result(res, "b", ArtifactStore(tmp_path))
+    meta = json.loads((tmp_path / "b/reconstruction_metadata.json").read_text())
+    assert meta["head_fit"]["mode"] == "silhouette"
+    _, a = load_editable_glb(tmp_path / "a/original.glb")
+    _, b = load_editable_glb(tmp_path / "b/original.glb")
+    va, vb = np.asarray(a.vertices), np.asarray(b.vertices)
+    assert va.shape == vb.shape and np.array_equal(np.asarray(a.faces), np.asarray(b.faces))
+    fixed = free_weight(get_runner().fvd) == 0
+    assert np.abs(va[:N_HEAD][fixed] - vb[:N_HEAD][fixed]).max() < 1e-4  # face, nose, ears untouched
+    npz_a, npz_b = np.load(tmp_path / "a/nose_regions.npz"), np.load(tmp_path / "b/nose_regions.npz")
+    assert all(np.array_equal(npz_a[k], npz_b[k]) for k in npz_a.files)
+
+
+def test_head_fit_requires_geometry_fit(tmp_path, monkeypatch):
+    from ai.reconstruct import FaceVerseAdapter
+
+    monkeypatch.delenv("RHINO_GEOMETRY_FIT", raising=False)
+    monkeypatch.setenv("RHINO_HEAD_FIT", "silhouette")
+    with pytest.raises(ValueError, match="needs RHINO_GEOMETRY_FIT"):
+        FaceVerseAdapter(policy=_wide_policy()).reconstruct_subject(IMG, IMG, IMG, output_dir=str(tmp_path / "x"))

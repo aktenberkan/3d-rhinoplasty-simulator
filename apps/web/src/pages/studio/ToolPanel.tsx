@@ -143,7 +143,7 @@ export function ToolPanel({
   onSelect?(key: ToolKey | null): void;
   onCompare(): void;
 }) {
-  const { params, undo, reset, canUndo } = useSimulation();
+  const { params, undo, reset, canUndo, softTissue, setSoftTissue } = useSimulation();
   const [tab, setTab] = useState<'core' | 'bonus'>('core');
   const keys: readonly ToolKey[] = tab === 'core' ? CORE_KEYS : BONUS_KEYS;
   const modified = TOOLS.filter((t) => params[t.key] !== 0).length;
@@ -187,6 +187,12 @@ export function ToolPanel({
           {bridge.available ? <FlaskConical aria-hidden /> : <Unplug aria-hidden />}
           <span>{bridge.reason}</span>
         </div>
+      )}
+      {bridge.available && bridge.mmToWorld !== null && (
+        <label className="soft-tissue-toggle" title="Burundaki değişiklik komşu yumuşak dokuyu (üst dudak, burun kanadı tabanı, kök) yumuşak bir azalmayla birlikte taşır. Görsel yaklaşım; klinik/biyomekanik model değildir.">
+          <input type="checkbox" checked={softTissue} onChange={(e) => setSoftTissue(e.target.checked)} />
+          <span>Çevre doku etkisi (yaklaşık)</span>
+        </label>
       )}
       <DeformErrorNote error={deformError} />
       <AttenuationNote report={safetyReport} />

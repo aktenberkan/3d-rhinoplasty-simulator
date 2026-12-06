@@ -53,12 +53,12 @@ export function useReconstructionJob(onReady: (r: ReconstructionResult) => void,
   }, []);
 
   const start = useCallback(
-    async (files: ReconstructionFiles, consent: boolean) => {
+    async (files: ReconstructionFiles, consent: boolean, hairMesh = false) => {
       setPhase({ kind: 'running', status: 'validating', history: ['validating'] });
       let history: JobState[] = ['validating'];
       try {
         // The upload itself is never retried: a second POST would create a second job.
-        const { job_id } = await client.uploadReconstruction(files, consent);
+        const { job_id } = await client.uploadReconstruction(files, consent, hairMesh);
         const isCancelled = () => cancelled.current;
         for (;;) {
           await sleep(POLL_MS);

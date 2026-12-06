@@ -14,6 +14,7 @@ metadata says which (``multiview_fusion``, ``geometry_views``, ``texture_views``
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import time
 from datetime import datetime, timezone
@@ -31,9 +32,12 @@ from ai.faceverse_adapter import (
     FaceVerseRunner,
     load_rgb,
 )
+from ai.head_fit import N_HEAD, FaceVerseCam, HeadSilhouetteFitter, ProfileCam, head_fit_mode, head_mask
 from ai.mesh_export import ATLAS_CELLS, build_atlas, build_mesh, export_glb
 from ai.multiview import LandmarkFitter, coeffs_with_id, fuse_identity, fusion_mode
+from ai.multiview_fit import FitConfig, MultiViewShapeFitter, geometry_fit_mode
 from ai.nose_masks import MASK_NAMES, MP_NOSE, build_masks, landmark_vertices, nose_gate, snap_centerline
+from ai.profile_fit import CHIN, GLABELLA, ProfileLoss, align, image_profile
 from ai.segmentation import LABELS, segmentation_mode
 from ai.texture_projection import bake_texture, photo_region, uv_texel_map
 from ai.view_validation import (
@@ -104,6 +108,148 @@ def weight_hashes() -> dict:
     return _WEIGHT_HASHES
 
 
+PROFILE_MAX_RMS_PCT = 5.0  # silhouette that cannot be aligned better than this is not a usable profile
+
+
+def _profile_terms(runner, fitter, front, coeffs, profile_imgs, log):
+    """EXPERIMENTAL: one ProfileLoss per profile photo whose person silhouette aligns with the
+    current shape. Nose direction is not trusted from the slot name: both are tried."""
+    import torch
+
+    info = {}
+    try:
+        segm = get_segmenter()
+    except AdapterUnavailable:
+        for k in profile_imgs:
+            info[k] = "not used: segmentation model file missing (RHINO_SEGMENTER_MODEL)"
+        log.append("geometry: profile silhouettes NOT used (segmentation model missing)")
+        return {}, info
+    kp = np.asarray(runner.fvd["keypoints_mediapipe"]).reshape(-1)
+    L = fitter.L
+    c = torch.tensor(np.asarray(coeffs, np.float32)[None], device=runner.device)
+    with torch.no_grad():
+        vs = fitter.shape(c[:, L["id"]], c[:, L["exp"]], c[:, L["eyes"]])[0].cpu().numpy()
+    s0 = (np.linalg.norm(front.lms2d[GLABELLA] - front.lms2d[CHIN])
+          / np.linalg.norm(vs[kp[GLABELLA], :2] - vs[kp[CHIN], :2]))
+    terms = {}
+    for name, img in profile_imgs.items():
+        probs = segm.probabilities(img)
+        cands = []
+        for nose_left in (True, False):
+            g = image_profile(probs, nose_left)
+            al = align(vs, g, s0, kp, np.asarray(runner.fvd["tri"]))
+            if al is not None:
+                cands.append((al["all"], nose_left, g, al))
+        if not cands:
+            info[name] = "not used: no person silhouette found"
+            continue
+        err, nose_left, g, al = min(cands, key=lambda x: x[0])
+        if err > PROFILE_MAX_RMS_PCT:
+            info[name] = f"not used: silhouette does not align ({err:.1f}% > {PROFILE_MAX_RMS_PCT}%)"
+            continue
+        terms[name] = ProfileLoss(g, al, kp)
+        terms[name].nose_left, terms[name].probs = nose_left, probs  # reused by the head fit
+        info[name] = {"used": True, "nose_points": "left" if nose_left else "right",
+                      "initial_rms_pct": round(err, 3), "pitch_deg": al["pitch"], "yaw_offset_deg": al["yaw_off"]}
+        log.append(f"geometry: {name} silhouette used (initial profile gap {err:.2f}% of face height)")
+    for k, v in info.items():
+        if isinstance(v, str):
+            log.append(f"geometry: {k} {v}")
+    return terms, info
+
+
+def _hair_mask_soft(probs: np.ndarray, erode_frac: float = 0.006, classes=(1,)) -> np.ndarray:
+    """Hair-only photo mask for colouring the fitted scalp, pulled in slightly from the outline
+    so texels on the edge do not pick up background. Skin is left out: the scalp shell never
+    lines up exactly with a photo's ears/neck/face, and skin there showed as light patches
+    behind the ears and, from profile photos, as ghost ears and lips. The FRONT photo also
+    gives face skin (``classes=(1, 3)``): it is the only view of the upper forehead between the
+    landmark hull and the hairline."""
+    import cv2
+
+    m = (probs[..., list(classes)].sum(-1) > 0.5).astype(np.uint8)
+    r = max(1, int(round(erode_frac * max(m.shape))))
+    m = cv2.erode(m, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1, 2 * r + 1)))
+    return cv2.GaussianBlur(m.astype(np.float32), (0, 0), r)
+
+
+def _with_scalp(runner, fits, disp, layout):
+    """ViewFits re-projected with the fitted scalp displacement added to EACH VIEW'S OWN network
+    mesh and pose. The face keeps that per-view mesh, which follows its own photo's jaw/cheek
+    outline: projecting one shared shape into a 45-degree photo misplaced the jaw by a few pixels
+    and painted the photo's jaw shadow onto the cheek as a dark seam."""
+    import dataclasses
+
+    import torch
+
+    fvr = runner.fvr
+    out = []
+    with torch.no_grad():
+        for f in fits:
+            V = np.array(f.vs_canonical, np.float32, copy=True)
+            V[:N_HEAD] += disp
+            V = torch.as_tensor(V, device=runner.device)
+            n = fvr.compute_norm(V[None], fvr.tri, fvr.point_buf)[0]
+            cam = FaceVerseCam(fvr, f.coeffs[layout["angles"]], f.coeffs[layout["trans"]], f.bbox)
+            P, depth = cam.project(V)
+            vs_proj = torch.cat([P, depth[:, None]], 1).cpu().numpy()
+            out.append(dataclasses.replace(f, vs_proj=vs_proj, normals_cam=(n @ cam.rot[0]).cpu().numpy()))
+    return out
+
+
+def _profile_texture_views(runner, terms, profile_imgs, geom_vs):
+    """ViewFit-like entries for silhouette-placed profiles (scaled orthographic camera from
+    ai.profile_fit.align). No landmarks: only their head+hair mask admits photo colour."""
+    import torch
+
+    from ai.faceverse_adapter import ViewFit
+
+    V = torch.as_tensor(np.asarray(geom_vs, np.float32), device=runner.device)
+    fvr = runner.fvr
+    fits, masks = [], []
+    with torch.no_grad():
+        n = fvr.compute_norm(V[None], fvr.tri, fvr.point_buf)[0]
+        for name, term in terms.items():
+            cam = ProfileCam(term.al, term.nose_left, runner.device)
+            P, depth = cam.project(V)
+            nr = n @ cam.R.T
+            sign = cam.sign
+            # camera looks along sign * x' (see ProfileCam): put that axis in z, facing = z < 0
+            ncam = torch.stack([nr[:, 2], nr[:, 1], sign * nr[:, 0]], 1)
+            img = profile_imgs[name]
+            fits.append(ViewFit(name=name, image_rgb=img, lms2d=None, coeffs=None, bbox=None, vs_canonical=None,
+                                vs_proj=torch.cat([P, depth[:, None]], 1).cpu().numpy(),
+                                normals_cam=ncam.cpu().numpy(), model_colors=None))
+            masks.append(_hair_mask_soft(term.probs))
+    return fits, masks
+
+
+def _hair_colour(img: np.ndarray, probs: np.ndarray, min_frac: float = 0.15):
+    """Median colour of confident hair pixels in the front photo, or None if there is
+    too little hair (short hair / bald: keep the skin-like model colour)."""
+    hair = probs[..., 1] > 0.7
+    head = probs[..., [1, 2, 3]].sum(-1) > 0.5
+    if head.sum() == 0 or hair.sum() / head.sum() < min_frac:
+        return None
+    return np.median(img[hair], 0) / 255.0
+
+
+def _scalp_vertices(fvd: dict) -> np.ndarray:
+    """Head vertices outside the face and ears, above the ear lobes (FaceVerse y points down)."""
+    n = N_HEAD
+    ms = fvd["meanshape"][:n]
+    ears = (fvd["parsing"]["left_ear"][:n] > 0) | (fvd["parsing"]["right_ear"][:n] > 0)
+    return ~fvd["face_mask_bigger"][:n].astype(bool) & ~ears & (ms[:, 1] < ms[ears, 1].max())
+
+
+def _with_hair_fallback(fvd: dict, model_colors: np.ndarray, hair_rgb: np.ndarray) -> np.ndarray:
+    """Scalp vertices fall back to hair colour instead of the bald skin model colour where no
+    photo sees them."""
+    out = np.array(model_colors, copy=True)
+    out[:N_HEAD][_scalp_vertices(fvd)] = hair_rgb
+    return out
+
+
 def reconstruct_subject(
     front_path: str,
     right_45_path: str,
@@ -143,11 +289,14 @@ def reconstruct_subject(
     views = [("front", front_path), ("right_45", right_45_path), ("left_45", left_45_path),
              ("right_profile", right_profile_path), ("left_profile", left_profile_path)]
     fits, skipped, problems, view_checks = [], {}, {}, {}
+    profile_imgs = {}  # for the EXPERIMENTAL silhouette term (RHINO_GEOMETRY_FIT=multiview)
     for name, path in views:
         if path is None:
             continue
         t = time.perf_counter()
         img = load_rgb(path)
+        if name.endswith("_profile"):
+            profile_imgs[name] = img
         try:
             f = runner.fit(img, name)
         except FaceCountError as e:
@@ -182,9 +331,80 @@ def reconstruct_subject(
     # --- geometry source: front fit (default) or EXPERIMENTAL identity fusion -------
     t = time.perf_counter()
     mode = fusion_mode()
+    gfit = geometry_fit_mode()
+    if gfit != "off" and mode != "off":
+        raise ValueError("RHINO_GEOMETRY_FIT and RHINO_MULTIVIEW_FUSION cannot both be on")
     geom_vs = front.vs_canonical
     fusion_info = {"mode": "off"}
-    if mode == "off":
+    geometry_fit_info = {"mode": gfit}
+    geometry_view_names = ["front"]
+    hmode = head_fit_mode()
+    if hmode != "off" and gfit != "multiview":
+        raise ValueError("RHINO_HEAD_FIT needs RHINO_GEOMETRY_FIT=multiview (it uses the per-view poses)")
+    terms, head_info, head_masks = {}, {"mode": hmode}, None
+    fallback_colors = front.model_colors
+    if gfit == "multiview":
+        # Shape: the FRONT network fit (closest likeness on real QA photos). MediaPipe landmarks of the
+        # 45-degree photos are NOT used for shape: fitting identity to them pulled faces towards
+        # MediaPipe's own average face (heavier jaw, lips, nose). Only profile silhouettes (true
+        # outline data) refine it, anchored to the front identity. The 45-degree photos are textured
+        # through their own network meshes, as in production; with RHINO_HEAD_FIT they also get
+        # camera poses for the fixed shape (head silhouettes).
+        fitter = MultiViewShapeFitter(runner, FitConfig(w_id_net=1e-3))
+        coeffs = np.array(front.coeffs, copy=True)
+        geometry_fit_info = {"mode": gfit, "shape": "front network fit"}
+        if profile_imgs:
+            terms, geometry_fit_info["profiles"] = _profile_terms(runner, fitter, front, coeffs, profile_imgs, log)
+            if terms:
+                coeffs, _, info2 = fitter.fit(
+                    [front], steps=300, log=log,
+                    extra_loss=lambda vs, it: sum(term(vs, it) for term in terms.values()))
+                geometry_fit_info.update(shape="front landmarks + profile silhouettes, anchored to the front "
+                                               "network identity", loss_history=info2["loss_history"])
+                for k in terms:
+                    skipped.pop(k, None)
+                    view_checks[k]["silhouette"] = "used for geometry"
+                    if view_checks[k]["status"] == "rejected":  # landmarks failed, silhouette did not
+                        view_checks[k]["status"] = "silhouette_only"
+                    geometry_view_names.append(k)
+        c = torch.tensor(coeffs[None], dtype=torch.float32, device=runner.device)
+        with torch.no_grad():
+            geom_vs = runner.fvr.from_coeffs(c, [front.bbox])[0][0]
+        fits_tex = list(fits)  # texture: each photo through its own network mesh, as in production
+        if hmode == "silhouette":
+            th = time.perf_counter()
+            # cameras of the 45-degree photos for the FIXED final shape (head silhouettes need one shape)
+            _, per_view_coeffs, pinfo = fitter.fit(fits, init_id=coeffs[layout["id"]],
+                                                   init_exp=coeffs[layout["exp"]], steps=200, freeze_shape=True)
+            segm = get_segmenter()  # AdapterUnavailable if the model file is missing: never a silent skip
+            view_probs = [segm.probabilities(f.image_rgb) for f in fits]
+            head_masks = [_hair_mask_soft(view_probs[0], classes=(1, 3))] + [_hair_mask_soft(pr) for pr in view_probs[1:]]
+            hviews = [(FaceVerseCam(runner.fvr, pc[layout["angles"]], pc[layout["trans"]], f.bbox), head_mask(pr))
+                      for f, pc, pr in zip(fits, per_view_coeffs, view_probs)]
+            hviews += [(ProfileCam(term.al, term.nose_left, runner.device), head_mask(term.probs))
+                       for term in terms.values()]
+            disp, head_info = HeadSilhouetteFitter(fvd, runner.device).fit(geom_vs, hviews, log)
+            head_info["views"] = [f.name for f in fits] + list(terms)
+            geom_vs = np.array(geom_vs, copy=True)
+            geom_vs[:N_HEAD] += disp
+            head_info["pose_views"] = pinfo["views"]
+            timings["head_fit_ms"] = (time.perf_counter() - th) * 1000
+            fits_tex = _with_scalp(runner, fits, disp, layout)
+            if terms:  # profiles also give colour to the side/back of the head
+                prof_fits, prof_masks = _profile_texture_views(runner, terms, profile_imgs, geom_vs)
+                fits_tex += prof_fits
+                head_masks += prof_masks
+            # scalp no photo sees (back of the head) gets hair colour, not bald skin
+            hair_rgb = _hair_colour(fits[0].image_rgb, view_probs[0])
+            if hair_rgb is not None:
+                fallback_colors = _with_hair_fallback(fvd, front.model_colors, hair_rgb)
+                head_info["unseen_scalp_fill"] = "median front-photo hair colour"
+        with_profiles = len(geometry_view_names) > 1
+        geometry_source = "front_view_fit_profile_refined" if with_profiles else "front_view_fit"
+        multiview_fusion = "off"
+        log.append("geometry: front-view FaceVerse fit" + (f" refined by EXPERIMENTAL profile silhouettes "
+                   f"{geometry_view_names[1:]}" if with_profiles else "") + " (RHINO_GEOMETRY_FIT=multiview)")
+    elif mode == "off":
         geometry_source, multiview_fusion = "front_view_fit", "off"
         log.append("geometry: front-view FaceVerse identity+expression; multi-view identity fusion off "
                    "(experimental flag RHINO_MULTIVIEW_FUSION)")
@@ -215,8 +435,13 @@ def reconstruct_subject(
                     "policy": "face-skin only (smoothstep 0.3..0.7 of its probability) on top of the landmark "
                               "hull; hair, body-skin, clothes, background, others rejected",
                     "license": "Apache-2.0 (model card 2023-03-15)"}
-    tex, gen, tex_stats = bake_texture(fits, fvd["tri"][:head_t], tri_id, bary, front.model_colors,
-                                       photo_region(fvd), seg_probs=seg_probs)
+    tex, gen, tex_stats = bake_texture(fits_tex if gfit != "off" else fits, fvd["tri"][:head_t], tri_id, bary,
+                                       fallback_colors, photo_region(fvd), seg_probs=seg_probs,
+                                       scalp_region=None if head_masks is None else _scalp_vertices(fvd),
+                                       scalp_photo_masks=head_masks,
+                                       # front photo: forehead between the landmark hull and hairline
+                                       extra_photo_masks=None if head_masks is None
+                                       else [head_masks[0]] + [None] * (len(head_masks) - 1))
     per_view = tex_stats["per_view"]
     atlas = build_atlas(tex, fvd)
     gen_atlas = np.ones(atlas.shape[:2], bool)  # eyes (template) + empty = generated
@@ -307,7 +532,9 @@ def reconstruct_subject(
         "geometry_source": geometry_source,
         "multiview_fusion": multiview_fusion,
         "multiview_fusion_info": fusion_info,
-        "geometry_views": [f.name for f in fits] if mode != "off" else ["front"],
+        "geometry_fit": geometry_fit_info,
+        "head_fit": head_info,
+        "geometry_views": [f.name for f in fits] if mode != "off" else geometry_view_names,
         "texture_views": [f.name for f in fits],
         "texture_source": "projected_user_photos",
         "texture_photo_fraction_head": round(photo_frac, 4),
@@ -378,9 +605,31 @@ class FaceVerseAdapter:
         left_profile_path: Optional[str] = None,
         video_path: Optional[str] = None,
         output_dir: Optional[str] = None,
+        hair_mesh: bool = False,
     ) -> dict:
+        """``hair_mesh`` (FLAME pipeline only): also build hair.glb; off = bald head, skin-coloured scalp."""
+        if pipeline_mode() == "flame":  # FLAME 2023 Open + Pixel3DMM (ai.flame_reconstruct)
+            from ai.flame_reconstruct import reconstruct_subject as flame_reconstruct
+
+            return flame_reconstruct(front_path, right_45_path, left_45_path, right_profile_path,
+                                     left_profile_path, video_path, output_dir, policy=self.policy,
+                                     hair_mesh=hair_mesh)
         return reconstruct_subject(front_path, right_45_path, left_45_path, right_profile_path,
                                    left_profile_path, video_path, output_dir, policy=self.policy)
 
     def warmup(self) -> None:
+        if pipeline_mode() == "flame":
+            from ai.flame_reconstruct import FlameAdapter
+
+            FlameAdapter().warmup()
+            return
         get_runner()
+
+
+def pipeline_mode() -> str:
+    """``RHINO_PIPELINE``: ``faceverse`` (default) or ``flame``. Read per job, so the API's
+    adapter composition stays unchanged."""
+    mode = os.environ.get("RHINO_PIPELINE", "faceverse").strip().lower()
+    if mode not in ("faceverse", "flame"):
+        raise ValueError(f"RHINO_PIPELINE must be 'faceverse' or 'flame', got {mode!r}")
+    return mode

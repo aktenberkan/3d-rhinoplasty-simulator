@@ -46,6 +46,9 @@ interface SimulationState {
   reset(): void;
   canUndo: boolean;
   lastChanged: ToolKey | null;
+  /** Neighbouring skin follows the nose edit (softTissue.ts); visual approximation. */
+  softTissue: boolean;
+  setSoftTissue(on: boolean): void;
 }
 
 const Ctx = createContext<SimulationState | null>(null);
@@ -57,6 +60,7 @@ export function SimulationProvider({ children }: { children: ReactNode }) {
   const [params, setParams] = useState<ToolParams>(DEFAULT_PARAMS);
   const [history, setHistory] = useState<ToolParams[]>([]);
   const [lastChanged, setLastChanged] = useState<ToolKey | null>(null);
+  const [softTissue, setSoftTissue] = useState(true);
 
   const value = useMemo<SimulationState>(
     () => ({
@@ -93,8 +97,10 @@ export function SimulationProvider({ children }: { children: ReactNode }) {
       },
       canUndo: history.length > 0,
       lastChanged,
+      softTissue,
+      setSoftTissue,
     }),
-    [step, result, timer, params, history, lastChanged],
+    [step, result, timer, params, history, lastChanged, softTissue],
   );
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;

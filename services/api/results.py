@@ -24,6 +24,7 @@ def validate_result(result, job_id, store):
         "nose_regions": {".json"},
         "masks": {".npz"},
         "texture": {".png", ".jpg"},
+        "hair_glb": {".glb"},  # optional static hair mesh (not editable, same frame as the head)
     }
     if set(artifacts) - set(expected_suffix):
         raise ValueError("unknown public artifact")

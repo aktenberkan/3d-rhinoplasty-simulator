@@ -90,3 +90,30 @@ Python 3.9 is EOL and retained for verified upstream compatibility in this tempo
 ## Data handling
 
 Do not commit participant photos, videos, face crops, generated face meshes, embeddings, or private test outputs. Use only the competition-approved development/test data. Follow [`docs/hackathon-plan/MASTER_ARCHITECTURE_EXECUTION_PLAN_TR.md`](docs/hackathon-plan/MASTER_ARCHITECTURE_EXECUTION_PLAN_TR.md), [`docs/hackathon-plan/TASK_PACKAGE_A_TEAM_LEAD_TR.md`](docs/hackathon-plan/TASK_PACKAGE_A_TEAM_LEAD_TR.md), and [`docs/hackathon-plan/TASK_PACKAGE_C_AI_CV_TR.md`](docs/hackathon-plan/TASK_PACKAGE_C_AI_CV_TR.md) for the competition-specific handling constraints.
+
+## Third-party models and licences (experimental FLAME pipeline)
+
+With `RHINO_PIPELINE=flame`, a supplied profile now refines nose depth after the three-view fit
+(`RHINO_PROFILE_REFINEMENT=1`, default; `0` disables it). Left profile is preferred; the right is
+tried if the left is absent or unusable. Movement is capped at 1.5 mm, with regularisation and
+triangle-quality checks. No profile means no correction. `RHINO_FLAME_PROFILES=1` instead keeps
+the older experimental joint tracker path and does not apply this separate correction.
+Metadata records the selected/unused profile, rejected inputs and applied displacement.
+
+Evaluation: `PYTHONPATH=. ~/workspace/rhino-ai/.venv/bin/python scripts/eval_profile_batch.py --split dev`,
+then the same command with `--split test`. Requires the local London photos and 20 trusted tracking
+caches under `outputs/detail-dev`; paths can be overridden. The protocol locks code/parameters and
+an 8/12 subject split. On the 12 held-out subjects, right-profile nose RMS fell 0.966 → 0.843 percent
+of face height (10 improved, 2 worsened). This is silhouette agreement on one controlled dataset,
+not validated 3D anatomy or evidence of generalisation to arbitrary photos; network weights are unchanged.
+
+`RHINO_PIPELINE=flame` uses components that are **not** in this repo and keep their own licences. Setup: [`tools/pixel3dmm/README.md`](tools/pixel3dmm/README.md).
+
+| Component | Licence | Use here |
+|---|---|---|
+| Pixel3DMM (code + weights) | CC BY-NC 4.0 | Normal/UV prediction and FLAME tracking; non-commercial only |
+| FLAME 2023 Open | CC-BY-4.0 | Head model; the exported mesh is a FLAME derivative and needs attribution |
+| MediaPipe Face Landmarker / Selfie Multiclass | Apache-2.0 | Landmarks, face/hair segmentation |
+| ICT-FaceKit head template | MIT | Web head template |
+
+Because Pixel3DMM is non-commercial, this pipeline fits the hackathon prototype only; a product would need a commercially licensed tracker.

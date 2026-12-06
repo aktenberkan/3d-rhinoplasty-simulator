@@ -1,0 +1,80 @@
+diff --git a/scripts/network_inference.py b/scripts/network_inference.py
+index 2f03830..b791dce 100644
+--- a/scripts/network_inference.py
++++ b/scripts/network_inference.py
+@@ -1,3 +1,7 @@
++import torch as _t, omegaconf as _oc, typing as _ty, collections as _co
++from omegaconf.base import ContainerMetadata as _CM, Metadata as _MD
++from omegaconf.nodes import AnyNode as _AN
++_t.serialization.add_safe_globals([_oc.DictConfig, _oc.ListConfig, _CM, _MD, _AN, (_ty.Any, "typing.Any"), dict, list, int, _co.defaultdict])  # trial: torch>=2.6 weights_only
+ import traceback
+ 
+ from tqdm import tqdm
+diff --git a/scripts/run_preprocessing.py b/scripts/run_preprocessing.py
+index 7fcc1fd..86c074a 100644
+--- a/scripts/run_preprocessing.py
++++ b/scripts/run_preprocessing.py
+@@ -13,7 +13,8 @@ def main(video_or_images_path : str):
+ 
+     os.system(f'cd {env_paths.CODE_BASE}/scripts/ ; python run_cropping.py --video_or_images_path {video_or_images_path}')
+ 
+-    os.system(f'cd {env_paths.CODE_BASE}/src/pixel3dmm/preprocessing/MICA ; python demo.py -video_name {vid_name} -a {env_paths.PREPROCESSED_DATA}/{vid_name}/arcface/')
++    if os.environ.get('PIXEL3DMM_SKIP_MICA') != '1':  # rhino: MICA unused with ignore_mica=True
++          os.system(f'cd {env_paths.CODE_BASE}/src/pixel3dmm/preprocessing/MICA ; python demo.py -video_name {vid_name} -a {env_paths.PREPROCESSED_DATA}/{vid_name}/arcface/')
+ 
+     os.system(f'cd {env_paths.CODE_BASE}/scripts/ ; python run_facer_segmentation.py --video_name {vid_name}')
+ 
+diff --git a/src/pixel3dmm/tracking/flame/FLAME.py b/src/pixel3dmm/tracking/flame/FLAME.py
+index 1427013..f044913 100644
+--- a/src/pixel3dmm/tracking/flame/FLAME.py
++++ b/src/pixel3dmm/tracking/flame/FLAME.py
+@@ -67,7 +67,7 @@ class FLAME(nn.Module):
+     def __init__(self, config):
+         super(FLAME, self).__init__()
+         if config.use_flame2023:
+-            with open(f'{env_paths.FLAME_ASSETS}/FLAME2023/flame2023_no_jaw.pkl', 'rb') as f:
++            with open(os.environ.get('PIXEL3DMM_FLAME_PKL', f'{env_paths.FLAME_ASSETS}/FLAME2023/flame2023_no_jaw.pkl'), 'rb') as f:  # rhino: FLAME 2023 Open via env
+                 ss = pickle.load(f, encoding='latin1')
+                 flame_model = Struct(**ss)
+             self.use_flame2023 = True
+diff --git a/src/pixel3dmm/tracking/tracker.py b/src/pixel3dmm/tracking/tracker.py
+index 6fd4e6a..f976bca 100644
+--- a/src/pixel3dmm/tracking/tracker.py
++++ b/src/pixel3dmm/tracking/tracker.py
+@@ -121,7 +121,7 @@ WFLW_2_iBUG68 = np.array(
+ WFLW_2_iBUG68 = torch.from_numpy(WFLW_2_iBUG68).cuda()
+ 
+ # for debugging might to be set to False
+-COMPILE = True
++COMPILE = os.environ.get('PIXEL3DMM_COMPILE', '1') == '1'  # rhino: env switch
+ 
+ 
+ if COMPILE:
+@@ -1507,11 +1507,15 @@ class Tracker(object):
+             rgb = np.array(Image.open(f'{DATA_FOLDER}/cropped/{timestep:05d}.png').resize((self.config.size, self.config.size))) / 255
+ 
+         mica_folder = f'{DATA_FOLDER}/mica'
+-        mica_files = os.listdir(mica_folder)
++        mica_files = os.listdir(mica_folder) if os.path.isdir(mica_folder) else []  # rhino: MICA skipped
++        if not mica_files:
++            mica_files, _zero = None, np.zeros(300, np.float32)
+         mica_shapes = []
+-        for mica_file in mica_files:
++        for mica_file in (mica_files or []):
+             mica_shape = np.load(f'{mica_folder}/{mica_file}/identity.npy')
+             mica_shapes.append(np.squeeze(mica_shape))
++        if mica_files is None:
++            mica_shapes.append(_zero)
+         mica_shapes = np.stack(mica_shapes, axis=0)
+         if self.config.early_exit:
+             mica_shape = mica_shapes[0, :]
+@@ -1753,7 +1757,8 @@ class Tracker(object):
+             video_frames.append(np.array(result_rendering))
+             self.frame += 1
+ 
+-        mediapy.write_video(f'{self.save_folder}/{self.actor_name}/result.mp4', images=video_frames, crf=15, fps=25)
++        if os.environ.get('PIXEL3DMM_NO_VIDEO') != '1':  # rhino: debug video optional
++            mediapy.write_video(f'{self.save_folder}/{self.actor_name}/result.mp4', images=video_frames, crf=15, fps=25)
+ 
+ 
+         # Optionally delete all preoprocessing artifacts, once tracking is done (only keep cropped images)

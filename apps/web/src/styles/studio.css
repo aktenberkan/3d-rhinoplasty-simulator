@@ -829,3 +829,19 @@ input[type="range"] {
 @media (max-width: 700px) {
   .hud-top-right { top: auto; bottom: 46px; right: 10px; flex-wrap: wrap; justify-content: flex-end; }
 }
+
+.soft-tissue-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+  background: #F4F9F9;
+  border: 1px solid var(--primary-border);
+  border-radius: 10px;
+  padding: 8px 10px;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+.soft-tissue-toggle input[type="checkbox"] {
+  accent-color: var(--primary);
+}

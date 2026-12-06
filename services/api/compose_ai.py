@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from importlib import import_module
 
 from services.api.adapter import AdapterUnavailable, ReconstructionAdapter
@@ -49,3 +50,9 @@ class LazyFaceVerseAdapter:
 
 
 app = create_app(adapter=LazyFaceVerseAdapter())
+
+if os.environ.get("RHINO_PIPELINE", "").strip().lower() == "flame":
+    try:  # load the Pixel3DMM models in the background now, not inside the first job
+        import_module("ai.flame_tracking").WORKER.start_async()
+    except ModuleNotFoundError:
+        pass

@@ -131,6 +131,7 @@ export function UploadPage() {
   const [slots, setSlots] = useState<Slots>({});
   const [lastUpdated, setLastUpdated] = useState<SlotKey | null>(null);
   const [consent, setConsent] = useState(false);
+  const [hairMesh, setHairMesh] = useState(true);
   const [banner, setBanner] = useState<Banner>(null);
   const [dragOver, setDragOver] = useState(false);
   const input = useRef<HTMLInputElement>(null);
@@ -266,7 +267,7 @@ export function UploadPage() {
     ) as unknown as ReconstructionFiles;
     setBanner(null);
     startTimer();
-    void job.start(files, consent);
+    void job.start(files, consent, hairMesh);
   };
 
   // ---- Mock-only demo helpers (from the design's demo buttons) ----
@@ -494,6 +495,13 @@ export function UploadPage() {
               onRemove={() => remove(['video'])}
             />
           </div>
+
+          <label className="consent-label">
+            <input type="checkbox" checked={hairMesh} disabled={busy} onChange={(e) => setHairMesh(e.target.checked)} />
+            <span>
+              Saçı ayrı 3D model olarak üret (deneysel, ~12 sn). Kapalıysa model kel gelir, kafanın üstü ten rengidir.
+            </span>
+          </label>
 
           <label className="consent-label">
             <input type="checkbox" checked={consent} disabled={busy} onChange={(e) => setConsent(e.target.checked)} />

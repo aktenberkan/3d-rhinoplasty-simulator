@@ -36,6 +36,8 @@ export interface ModelSource {
   material: Material | Material[];
   /** Template sidecar (kind 'template' only): quad edges, symmetry, landmarks, masks, scale. */
   template?: HeadTemplateMeta;
+  /** Optional non-editable hair mesh (artifact hair_glb), same coordinate frame as the head. */
+  hair?: { geometry: BufferGeometry; material: Material | Material[] };
 }
 
 export type ModelState =
@@ -90,7 +92,29 @@ async function loadSource(result: ReconstructionResult): Promise<ModelSource> {
   if (mesh && (mesh.vertex_count !== v || mesh.face_count !== f)) {
     throw new Error(`GLB, model.json ile uyuşmuyor: ${v}/${f} vertex/yüz, beklenen ${mesh.vertex_count}/${mesh.face_count}.`);
   }
+  const hairPath = result.artifacts?.hair_glb;
+  if (hairPath) source.hair = await loadHair(hairPath);
   return source;
+}
+
+/** Hair is optional decoration: a failed download/parse leaves the head usable (warning only). */
+async function loadHair(path: string): Promise<ModelSource['hair']> {
+  try {
+    const res = await fetch(fileUrl(path));
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const bytes = await res.arrayBuffer();
+    assertSelfContainedGlb(bytes);
+    const gltf = await new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).parseAsync(bytes, '');
+    let found: Mesh | null = null;
+    gltf.scene.traverse((o) => {
+      if (!found && (o as Mesh).isMesh) found = o as Mesh;
+    });
+    const m = found as Mesh | null;
+    return m ? { geometry: m.geometry, material: m.material } : undefined;
+  } catch (e) {
+    console.warn('Saç modeli yüklenemedi:', e);
+    return undefined;
+  }
 }
 
 export function useModelSource(result: ReconstructionResult | null): ModelState {
@@ -119,7 +143,9 @@ export function useModelSource(result: ReconstructionResult | null): ModelState 
 
 function disposeSource(s: ModelSource) {
   s.geometry.dispose();
-  for (const m of Array.isArray(s.material) ? s.material : [s.material]) {
+  s.hair?.geometry.dispose();
+  const mats = [s.material, s.hair?.material ?? []].flat();
+  for (const m of mats) {
     for (const v of Object.values(m)) if (v && (v as { isTexture?: boolean }).isTexture) (v as { dispose(): void }).dispose();
     m.dispose();
   }

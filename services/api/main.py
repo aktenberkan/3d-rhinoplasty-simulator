@@ -168,6 +168,7 @@ def create_app(
         left_profile: Optional[UploadFile] = File(None),
         video: Optional[UploadFile] = File(None),
         consent: bool = Form(False),
+        hair_mesh: bool = Form(False),
     ):
         files = dict(
             front=front,
@@ -192,6 +193,8 @@ def create_app(
                     if upload is not None
                     else None
                 )
+            if hair_mesh:  # optional: only sent to adapters when asked (separate hair.glb)
+                inputs["hair_mesh"] = True
             app.state.jobs.transition(job_id, "queued")
             background.add_task(run_job, job_id, inputs)
             return {"job_id": job_id, "status": "queued"}

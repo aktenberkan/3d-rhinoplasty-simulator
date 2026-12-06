@@ -357,3 +357,19 @@ def test_incompatible_width_masks_prevent_ready_state(app, photos, failure):
         job_id = post(client, photos).json()["job_id"]
         assert client.get("/api/v1/jobs/" + job_id).json()["status"] == "failed"
         assert not app.state.artifacts.registered
+
+
+@pytest.mark.parametrize("form, expected", [({}, None), ({"hair_mesh": "false"}, None), ({"hair_mesh": "true"}, True)])
+def test_hair_mesh_option_reaches_adapter_only_when_requested(app, photos, form, expected):
+    seen = []
+
+    class InspectAdapter:
+        def reconstruct_subject(self, **kwargs):
+            seen.append(kwargs.get("hair_mesh"))
+            raise RuntimeError("test done")
+
+    app.state.adapter = InspectAdapter()
+    with TestClient(app) as client:
+        r = client.post("/api/v1/reconstruct", files=photos, data={"consent": "true", **form})
+        assert r.status_code == 202
+    assert seen == [expected]

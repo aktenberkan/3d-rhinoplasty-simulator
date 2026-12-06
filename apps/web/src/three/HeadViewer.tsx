@@ -44,6 +44,8 @@ export interface HeadMeshData {
   material: Material | Material[];
   /** Template sidecar: its original quad edges are drawn as the wireframe when present. */
   template?: { quad_edges: number[] };
+  /** Optional static hair mesh (not edited), drawn with each head in texture mode. */
+  hair?: { geometry: BufferGeometry; material: Material | Material[] };
 }
 
 /** The unedited mesh as loaded: positions and triangle indices in GLB order (mask binding needs both). */
@@ -267,6 +269,8 @@ function HeadPair({ data, afterPositions, shading, onBaseline, splitRefs, highli
   useEffect(() => () => clay.dispose(), [clay]);
   const skin = useSkinMaterial(data.material);
   const material = shading === 'texture' ? skin : clay;
+  // Hair hides the scalp shape, so clay/wire (geometry checks) show the bare head.
+  const hair = shading === 'texture' && data.hair ? data.hair : null;
 
   useEffect(
     () => onBaseline?.({ positions: baseline, index: data.geometry.index?.array ?? null }),
@@ -293,10 +297,12 @@ function HeadPair({ data, afterPositions, shading, onBaseline, splitRefs, highli
     <group scale={scale} position={offset}>
       <mesh ref={splitRefs.before} geometry={data.geometry} material={material}>
         {edges && <FatWire positions={baseline} version={null} edges={edges} />}
+        {hair && <mesh geometry={hair.geometry} material={hair.material} />}
       </mesh>
       <mesh ref={splitRefs.after} geometry={afterGeometry} material={material}>
         {edges && <FatWire positions={afterPositions ?? baseline} version={afterPositions} edges={edges} />}
         {highlight && highlight.length === baseline.length / 3 && <RegionTint geometry={afterGeometry} weights={highlight} />}
+        {hair && <mesh geometry={hair.geometry} material={hair.material} />}
       </mesh>
     </group>
   );

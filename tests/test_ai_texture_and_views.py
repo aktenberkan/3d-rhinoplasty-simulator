@@ -104,3 +104,19 @@ def test_sharpness_drops_with_blur():
 def test_view_validation_error_message():
     e = ViewValidationError({"right_45": ["head yaw +48.4 deg outside expected [-70, -20]"]})
     assert isinstance(e, ValueError) and "right_45" in str(e)
+
+
+def test_geometry_fit_flag_default_off_and_validated(monkeypatch):
+    mf = pytest.importorskip("ai.multiview_fit")
+    monkeypatch.delenv("RHINO_GEOMETRY_FIT", raising=False)
+    assert mf.geometry_fit_mode() == "off"
+    monkeypatch.setenv("RHINO_GEOMETRY_FIT", "bogus")
+    with pytest.raises(ValueError):
+        mf.geometry_fit_mode()
+
+
+def test_geometry_fit_landmark_weights():
+    mf = pytest.importorskip("ai.multiview_fit")
+    w = mf._mp_weights()
+    assert w.shape == (478,) and (w[468:] == 0).all() and (w[:468] > 0).all()
+    assert all(0 <= i < 468 for i in mf.MP_NOSE_SET)

@@ -21,7 +21,8 @@ export class ApiRequestError extends Error {
 
 export interface Client {
   health(): Promise<Health>;
-  uploadReconstruction(files: ReconstructionFiles, consent: boolean): Promise<{ job_id: string; status: string }>;
+  /** ``hairMesh``: also build the separate hair model (hair_glb); off = bald head, skin-coloured scalp. */
+  uploadReconstruction(files: ReconstructionFiles, consent: boolean, hairMesh?: boolean): Promise<{ job_id: string; status: string }>;
   getJob(jobId: string): Promise<JobStatus>;
   getJobResult(jobId: string): Promise<ReconstructionResult>;
 }
@@ -50,12 +51,13 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
 const httpClient: Client = {
   health: () => request<Health>('/health'),
-  uploadReconstruction(files, consent) {
+  uploadReconstruction(files, consent, hairMesh = false) {
     const form = new FormData();
     for (const [field, file] of Object.entries(files)) {
       if (file) form.append(field, file);
     }
     form.append('consent', String(consent));
+    if (hairMesh) form.append('hair_mesh', 'true');
     return request('/api/v1/reconstruct', { method: 'POST', body: form });
   },
   getJob: (jobId) => request<JobStatus>('/api/v1/jobs/' + encodeURIComponent(jobId)),
