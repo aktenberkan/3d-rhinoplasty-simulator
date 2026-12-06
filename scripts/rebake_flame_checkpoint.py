@@ -91,6 +91,8 @@ def replay_checkpoint(manifest_path, benchmark_report, subject):
                 )
             )
     return dict(
+        model=model,
+        parameters=params,
         manifest=manifest,
         rows=rows,
         original=original,

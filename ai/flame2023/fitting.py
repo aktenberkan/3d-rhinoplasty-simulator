@@ -18,7 +18,13 @@ from .losses import nme, robust_loss
 from .parameters import SubjectParameters
 
 
+def require_static_surface_mapping(mapping):
+    if any(row.get("region") == "gaze" for row in getattr(mapping, "document", {}).get("points", [])):
+        raise ValueError("gaze_correspondences_require_separate_pose_only_stage")
+
+
 def fit(model, mapping, targets, visible, normalizer, *, yaw_degrees=None, config=None, nose_aware=True):
+    require_static_surface_mapping(mapping)
     config = config or FitConfig()
     if config.shape_steps + (config.nose_steps if nose_aware else 0) <= 0:
         raise ValueError("identity_optimization_budget_required")
@@ -155,6 +161,7 @@ def fit(model, mapping, targets, visible, normalizer, *, yaw_degrees=None, confi
 def score_holdout(
     model, mapping, identity, *, expression, pose, log_scale, translation, target, visible, normalizer
 ):
+    require_static_surface_mapping(mapping)
     predicted = project(mapping(model(identity.detach(), expression, pose)), log_scale, translation)
     nose = torch.as_tensor(mapping.nose, device=target.device)
     if not torch.isfinite(normalizer).all() or (normalizer <= 0).any():
