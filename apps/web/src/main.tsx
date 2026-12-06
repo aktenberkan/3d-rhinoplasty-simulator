@@ -13,6 +13,7 @@ import '@fontsource/oswald/400.css';
 import '@fontsource/oswald/500.css';
 import '@fontsource/oswald/600.css';
 import './styles/theme.css';
+import './styles/light.css';
 import './styles/dark.css';
 import { App } from './app/App';
 

@@ -1,0 +1,77 @@
+/* PRO SICHT — light theme colours ("clinical teal").
+ *
+ * Colours only: no layout, size or font changes. Every rule is scoped to
+ * :root:not([data-theme='dark']), so the dark theme is unaffected and these rules win over the
+ * page stylesheets whatever order they load in.
+ *
+ * Palette: neutral white/grey surfaces, deep green-teal accent, mint tints for values.
+ * WCAG AA (>= 4.5:1), measured in the browser on every screen; success green darkened too.
+ */
+:root:not([data-theme='dark']) {
+  --primary: #147564;
+  --primary-dark: #0D5B4F;
+  --primary-light: #E3F3EE;
+  --primary-border: #B5DCD1;
+  --bg: #F2F4F6;
+  --surface: #FFFFFF;
+  --text: #111C24;
+  --text-secondary: #46545F;
+  --muted: #5E6A74;
+  --success: #15803D;
+  --border: #E2E6EA;
+  --shadow-sm: 0 1px 3px rgba(17, 28, 36, 0.05);
+  --shadow-md: 0 8px 24px rgba(17, 28, 36, 0.06);
+}
+
+/* Neutral greys instead of the old cyan-tinted whites. */
+:root:not([data-theme='dark']) .nav-item:not(.active) .step-badge,
+:root:not([data-theme='dark']) .dl-btn:disabled,
+:root:not([data-theme='dark']) .dl-btn:disabled:hover { background: #EEF1F3; }
+:root:not([data-theme='dark']) .nav-item:hover:not(.disabled):not(.active),
+:root:not([data-theme='dark']) .mode-btn:hover:not(:disabled):not(.active) { background: #F5F7F8; }
+:root:not([data-theme='dark']) .summary-mini,
+:root:not([data-theme='dark']) .rules-card,
+:root:not([data-theme='dark']) .meta-card { background: #F7F8F9; }
+:root:not([data-theme='dark']) .state-tag:not(.after),
+:root:not([data-theme='dark']) .curtain-label.right.muted,
+:root:not([data-theme='dark']) .anatomy-badge.info { background: #F1F3F5; }
+:root:not([data-theme='dark']) .angle-btn:not(.active),
+:root:not([data-theme='dark']) .cam-btn:not(.active) { background: #FAFBFB; }
+:root:not([data-theme='dark']) .delta-chip { background: #F8F9FA; border-color: #E6E9EC; }
+:root:not([data-theme='dark']) .change-caption.idle { background: #F8F9FA; }
+:root:not([data-theme='dark']) .slider-limits,
+:root:not([data-theme='dark']) .nav-label,
+:root:not([data-theme='dark']) .brand-sub { color: #5E6A74; }
+:root:not([data-theme='dark']) .compare-cta:disabled { background: #CDD3D8; }
+
+/* Slider cards: white, mint when changed. */
+:root:not([data-theme='dark']) .slider-item { background: #FFFFFF; border-color: #E6E9EC; }
+:root:not([data-theme='dark']) .slider-item:hover,
+:root:not([data-theme='dark']) .slider-item.focused { background: #F8FBFA; border-color: var(--primary-border); }
+:root:not([data-theme='dark']) .slider-item.modified { background: #F3FAF7; border-color: var(--primary); }
+
+/* 3D stages: soft studio grey like a photo backdrop. */
+:root:not([data-theme='dark']) .viewport-stage {
+  background: radial-gradient(ellipse at 50% 42%, #FFFFFF 0%, #EEF1F3 55%, #E1E6E9 100%);
+}
+:root:not([data-theme='dark']) .compare-stage {
+  background: radial-gradient(circle at 50% 42%, #FFFFFF 0%, #EEF1F3 60%, #E1E6E9 100%);
+  border-color: #DDE2E6;
+}
+:root:not([data-theme='dark']) .sbs-divider,
+:root:not([data-theme='dark']) .viewport-stage.split .split-pane + .split-pane { border-left-color: #C9D0D5; }
+
+/* Upload dropzone. */
+:root:not([data-theme='dark']) .unified-dropzone:not(.all-complete) {
+  background: radial-gradient(circle at 50% 38%, #FFFFFF 0%, #F5F7F8 65%, #EEF1F3 100%);
+}
+:root:not([data-theme='dark']) .unified-dropzone:not(.all-complete):not(:hover):not(.dragover) { border-color: #C4CDD3; }
+:root:not([data-theme='dark']) .unified-dropzone:hover,
+:root:not([data-theme='dark']) .unified-dropzone.dragover { box-shadow: 0 14px 32px rgba(23, 128, 111, 0.12); }
+
+/* Accent glows follow the new teal. */
+:root:not([data-theme='dark']) .brand-icon,
+:root:not([data-theme='dark']) .primary-btn,
+:root:not([data-theme='dark']) .compare-cta { box-shadow: 0 4px 12px rgba(23, 128, 111, 0.22); }
+:root:not([data-theme='dark']) .curtain-divider { box-shadow: 0 0 12px rgba(23, 128, 111, 0.4); }
+:root:not([data-theme='dark']) .curtain-handle { box-shadow: 0 4px 14px rgba(23, 128, 111, 0.32); }
