@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
+import tempfile
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -29,17 +31,65 @@ from .mesh_export import export_checked
 from .model import FlameModel
 from .parameters import choose_device
 from .provenance import code_provenance, runtime_provenance
-from .texture_projection import bake, triangle_atlas
+from .texture_projection import bake, face_skin_mask, triangle_atlas
 from .validation import mesh_integrity
 from .visibility import normals, rasterize
 
 FRAME = "RH_Y_UP_Z_FORWARD"
 EXPERIMENTAL_BANNER = "EXPERIMENTAL — UNVERIFIED ANATOMICAL MAPPING"
 DEFAULT_PREVIEW_MAPPING = "/tmp/flame2023-private/nose-review/mapping.unverified.v1.json"
+DEFAULT_DENSE_PREVIEW_MAPPING = "/tmp/flame2023-private/nose-review/mapping.preview_dense.unverified.v1.json"
 DEFAULT_LANDMARKER_TASK = "/tmp/face_landmarker.task"
 MAX_WORKING_SIDE = 1600
 MIN_CROP_BRIGHTNESS = 35.0
 MAX_CROP_BRIGHTNESS = 235.0
+PREVIEW_VIEW_WEIGHTS = {
+    "front": 4.0,
+    "right_45": 1.6,
+    "left_45": 1.6,
+    "right_profile": 0.15,
+    "left_profile": 0.15,
+}
+PREVIEW_NORMAL_POWER = 4.5
+PREVIEW_MIN_NORMAL_Z = 0.18
+PREVIEW_DOMINANT_RATIO = 0.35
+
+
+def resolve_preview_mapping_path(mapping_path: str | Path | None = None) -> Path:
+    if mapping_path is not None:
+        return Path(mapping_path).expanduser()
+    env_path = os.getenv("FLAME_PREVIEW_LANDMARK_MAPPING")
+    if env_path:
+        return Path(env_path).expanduser()
+    dense = Path(DEFAULT_DENSE_PREVIEW_MAPPING)
+    if dense.is_file():
+        return dense
+    return Path(DEFAULT_PREVIEW_MAPPING).expanduser()
+
+
+def preview_fit_config() -> FitConfig:
+    defaults = dict(
+        alignment_steps=100,
+        shape_steps=180,
+        shape_prior=3e-4,
+        expression_prior=3e-3,
+        pose_prior=5e-5,
+    )
+    raw = os.getenv("FLAME_FIT_CONFIG")
+    if raw:
+        override = json.loads(raw)
+        if not isinstance(override, dict):
+            raise ValueError("FLAME_FIT_CONFIG must be a JSON object")
+        defaults.update(override)
+    return FitConfig(**defaults)
+
+
+def apply_preview_landmark_weights(visible: torch.Tensor, names: list[str]) -> torch.Tensor:
+    weighted = visible.clone()
+    for li, name in enumerate(names):
+        if name.startswith("gonion_") or name.startswith("jaw_mid_"):
+            weighted[:, li] *= 0.4
+    return weighted
 
 SCALE = dict(unit="mm_estimated", mm_to_world=None, source="pending_calibration")
 
@@ -144,12 +194,18 @@ def estimate_preview_visibility(
     with torch.no_grad():
         vertices = model(torch.zeros(model.identity_components, device=device), expression, pose)
         points = mapping(vertices)
+    n = normals(vertices[0].cpu().numpy(), model.faces.cpu().numpy())
+    point_normals = (n[mapping.triangles] * mapping.barycentric[:, :, None]).sum(1)
+    front_facing = point_normals[:, 2] > 0.05
+    init_weights = front_facing.astype(np.float32) if int(front_facing.sum()) >= 3 else np.ones(
+        len(point_normals), dtype=np.float32
+    )
     template = points[0, :, :2].cpu().numpy() * [1, -1]
     selected = xy_norm[mapping.detector_indices]
     log_s, offset = initialize_weak_camera(
         torch.tensor(template, dtype=torch.float32),
         torch.tensor(selected, dtype=torch.float32),
-        torch.ones(len(selected), dtype=torch.float32),
+        torch.tensor(init_weights, dtype=torch.float32),
     )
     scale = float(log_s.exp())
     translation = offset.numpy()
@@ -165,11 +221,14 @@ def estimate_preview_visibility(
     ij = np.rint(lm_xy).astype(int)
     inside = (ij >= 0).all(1) & (ij < 512).all(1)
     ij = np.clip(ij, 0, 511)
-    observed_depth = depth[ij[:, 1], ij[:, 0]]
-    visible = inside & np.isfinite(observed_depth) & (np.abs(lm_xyz[:, 2] - observed_depth) < 0.005 * np.ptp(z))
-    n = normals(vertices[0].cpu().numpy(), model.faces.cpu().numpy())
-    point_normals = (n[mapping.triangles] * mapping.barycentric[:, :, None]).sum(1)
-    visible &= point_normals[:, 2] > 0.05
+    z_span = max(float(np.ptp(z)), 1e-6)
+    visible = np.zeros(len(lm_xyz), dtype=bool)
+    for idx in np.nonzero(inside & front_facing)[0]:
+        cx, cy = int(ij[idx, 0]), int(ij[idx, 1])
+        patch = depth[max(0, cy - 1) : min(512, cy + 2), max(0, cx - 1) : min(512, cx + 2)]
+        finite = patch[np.isfinite(patch)]
+        if finite.size and lm_xyz[idx, 2] >= float(finite.max()) - 0.015 * z_span:
+            visible[idx] = True
     return visible.astype(float)
 
 
@@ -203,9 +262,7 @@ class Flame2023LocalPreviewAdapter:
             return
         if not self.allow_unverified or os.getenv("FLAME_ENABLE_LOCAL_UNVERIFIED_PREVIEW") != "1":
             raise AdapterUnavailable("local_unverified_preview_disabled")
-        mapping_file = Path(
-            self.mapping_path or os.getenv("FLAME_PREVIEW_LANDMARK_MAPPING", DEFAULT_PREVIEW_MAPPING)
-        ).expanduser()
+        mapping_file = resolve_preview_mapping_path(self.mapping_path)
         task_file = Path(self.task_path or os.getenv("FACE_LANDMARKER_PATH", DEFAULT_LANDMARKER_TASK)).expanduser()
         if not mapping_file.is_file() or not task_file.is_file():
             raise AdapterUnavailable("preview_local_assets_missing")
@@ -274,11 +331,29 @@ class Flame2023LocalPreviewAdapter:
         required_roles = {"front", "right_45", "left_45"}
         seen_hashes: dict[str, str] = {}
         prepared_images: dict[str, dict] = {}
+        raw_observations: dict[str, dict] = {}
         views: list[dict] = []
         skipped: dict[str, dict] = {}
         view_validations: dict[str, dict] = {}
         nose_mask = self.mapping.nose
         face_mask = ~nose_mask
+
+        capture_enabled = os.getenv("FLAME_PREVIEW_DIAGNOSTIC_CAPTURE") == "1"
+        capture_dir: Path | None = None
+        if capture_enabled:
+            capture_base = Path(
+                os.getenv(
+                    "NOSE_PREVIEW_DIAGNOSTIC_ROOT",
+                    str(Path(tempfile.gettempdir()) / "flame2023-private" / "personal-qa-capture"),
+                )
+            ).resolve()
+            if any((parent / ".git").exists() for parent in (capture_base, *capture_base.parents)):
+                raise ValueError("diagnostic captures must be outside Git")
+            capture_dir = capture_base / out.name
+            capture_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+            for role, path in roles.items():
+                if path is not None and Path(path).is_file():
+                    shutil.copy2(path, capture_dir / f"input_{role}{Path(path).suffix.lower()}")
 
         for role, path in roles.items():
             if path is None:
@@ -306,6 +381,12 @@ class Flame2023LocalPreviewAdapter:
             digest = prepared["image_sha256"]
             rgb = prepared["image"]
             obs = self.detector.observe(rgb)
+            raw_observations[role] = dict(
+                obs,
+                original_size=prepared["original_size"],
+                working_size=prepared["working_size"],
+                image_sha256=digest,
+            )
             issues = list(obs["problems"])
             brightness = None
             validated_yaw = None
@@ -397,6 +478,7 @@ class Flame2023LocalPreviewAdapter:
                     image=rgb,
                     norm_extent=norm_extent,
                     xy_norm=xy_norm,
+                    mp_landmarks=points,
                     observation=obs,
                     visible=visibility,
                     iod=normalizer_value,
@@ -419,12 +501,14 @@ class Flame2023LocalPreviewAdapter:
             return torch.as_tensor(np.asarray(value), dtype=torch.float32, device=device)
 
         target = tensor([v["xy_norm"][self.mapping.detector_indices] for v in views])
-        visible = tensor([v["visible"] for v in views])
+        visible = apply_preview_landmark_weights(
+            tensor([v["visible"] for v in views]), self.mapping.names
+        )
         normalizer = tensor([v["iod"] for v in views])
         yaw = [float(v["observation"]["validated_yaw_deg"]) for v in views]
 
         t = time.perf_counter()
-        cfg = self.fit_config or FitConfig.from_env()
+        cfg = self.fit_config or preview_fit_config()
         # Nose-aware fitting remains off until reviewed holdout evidence proves a nasal gain.
         params, fit_report = fit(
             self.model,
@@ -476,12 +560,25 @@ class Flame2023LocalPreviewAdapter:
                 image=v["image"],
                 vertices=posed_np[i],
                 projected=np.column_stack((xy_proj_norm[i] * v["norm_extent"], posed_np[i, :, 2])),
+                mask=face_skin_mask(
+                    v["image"].shape[:2], v["mp_landmarks"], erode_fraction=0.012, feather_fraction=0.03
+                ),
+                weight=PREVIEW_VIEW_WEIGHTS.get(v["name"], 1.0),
             )
             for i, v in enumerate(views)
         ]
         if progress is not None:
             progress("texturing")
-        texture, coverage = bake(self.arrays["f"], uv, faces, size, texture_views)
+        texture, coverage = bake(
+            self.arrays["f"],
+            uv,
+            faces,
+            size,
+            texture_views,
+            normal_power=PREVIEW_NORMAL_POWER,
+            min_normal_z=PREVIEW_MIN_NORMAL_Z,
+            dominant_ratio=PREVIEW_DOMINANT_RATIO,
+        )
         if coverage["photo_fraction"] <= 0:
             raise ValueError("photo_texture_empty")
         timings["texture_ms"] = (time.perf_counter() - t) * 1000
@@ -582,6 +679,23 @@ class Flame2023LocalPreviewAdapter:
             seam_method="fixed_per_triangle_copies_before_binding",
         )
         (out / "reconstruction_metadata.json").write_text(json.dumps(metadata, indent=2))
+        if capture_dir is not None:
+            (capture_dir / "detected_observations.json").write_text(json.dumps(raw_observations, indent=2))
+            (capture_dir / "reconstruction_metadata.json").write_text(json.dumps(metadata, indent=2))
+            shutil.copy2(out / glb_name, capture_dir / glb_name)
+            np.savez(
+                capture_dir / "fitted_parameters.npz",
+                identity=params.identity.detach().cpu().numpy(),
+                expression=params.expression.detach().cpu().numpy(),
+                pose=params.pose.detach().cpu().numpy(),
+                log_scale=params.log_scale.detach().cpu().numpy(),
+                translation=params.translation.detach().cpu().numpy(),
+                views=np.asarray([v["name"] for v in views]),
+                norm_extents=np.asarray([v["norm_extent"] for v in views], dtype=np.float32),
+                visible=visible.detach().cpu().numpy(),
+                normalizer=normalizer.detach().cpu().numpy(),
+                yaw_degrees=np.asarray(yaw, dtype=np.float32),
+            )
         model = dict(
             schema_version="1.0",
             model_id="flame-open-exp-" + mesh_meta["vertex_order_hash"][:12],

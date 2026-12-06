@@ -5,7 +5,14 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PYTHON_BIN="${FLAME_PYTHON:-/tmp/rhino-flame-native/bin/python}"
 FLAME_MODEL_PATH="${FLAME_MODEL_PATH:-$HOME/Models/FLAME2023/flame2023_Open.pkl}"
 FACE_LANDMARKER_PATH="${FACE_LANDMARKER_PATH:-/tmp/face_landmarker.task}"
-FLAME_PREVIEW_LANDMARK_MAPPING="${FLAME_PREVIEW_LANDMARK_MAPPING:-/tmp/flame2023-private/nose-review/mapping.unverified.v1.json}"
+DEFAULT_DENSE_MAPPING="/tmp/flame2023-private/nose-review/mapping.preview_dense.unverified.v1.json"
+if [[ -z "${FLAME_PREVIEW_LANDMARK_MAPPING:-}" ]]; then
+  if [[ -f "$DEFAULT_DENSE_MAPPING" ]]; then
+    FLAME_PREVIEW_LANDMARK_MAPPING="$DEFAULT_DENSE_MAPPING"
+  else
+    FLAME_PREVIEW_LANDMARK_MAPPING="/tmp/flame2023-private/nose-review/mapping.unverified.v1.json"
+  fi
+fi
 FLAME_DEVICE="${FLAME_DEVICE:-cpu}"
 PREVIEW_ROOT="${NOSE_PREVIEW_ROOT:-/tmp/flame2023-private/preview-runtime}"
 API_PORT="${FLAME_PREVIEW_API_PORT:-8001}"
@@ -53,6 +60,7 @@ cleanup() {
 trap cleanup INT TERM EXIT
 
 export FLAME_ENABLE_LOCAL_UNVERIFIED_PREVIEW=1
+export FLAME_PREVIEW_DIAGNOSTIC_CAPTURE="${FLAME_PREVIEW_DIAGNOSTIC_CAPTURE:-0}"
 export FLAME_MODEL_PATH
 export FACE_LANDMARKER_PATH
 export FLAME_PREVIEW_LANDMARK_MAPPING

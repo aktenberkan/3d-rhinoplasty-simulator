@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createServer as createNetServer } from 'node:net';
+import { existsSync } from 'node:fs';
 import { access, mkdir, readdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, join, parse, resolve } from 'node:path';
@@ -90,8 +91,10 @@ await mkdir(outputsRoot, { recursive: true, mode: 0o700 });
 const python = process.env.FLAME_PYTHON ?? '/tmp/rhino-flame-native/bin/python';
 const modelPath = process.env.FLAME_MODEL_PATH ?? join(homedir(), 'Models/FLAME2023/flame2023_Open.pkl');
 const taskPath = process.env.FACE_LANDMARKER_PATH ?? '/tmp/face_landmarker.task';
+const denseMapping = '/tmp/flame2023-private/nose-review/mapping.preview_dense.unverified.v1.json';
 const mappingPath =
-  process.env.FLAME_PREVIEW_LANDMARK_MAPPING ?? '/tmp/flame2023-private/nose-review/mapping.unverified.v1.json';
+  process.env.FLAME_PREVIEW_LANDMARK_MAPPING ??
+  (existsSync(denseMapping) ? denseMapping : '/tmp/flame2023-private/nose-review/mapping.unverified.v1.json');
 
 const apiPort = await getFreePort();
 const webPort = await getFreePort();

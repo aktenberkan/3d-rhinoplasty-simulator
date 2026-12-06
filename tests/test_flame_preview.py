@@ -339,6 +339,8 @@ def test_real_flame_preview_api_roundtrip(tmp_path, monkeypatch):
     monkeypatch.setenv("FLAME_PREVIEW_LANDMARK_MAPPING", str(mapping_path))
     monkeypatch.setenv("FLAME_DEVICE", "cpu")
     monkeypatch.setenv("FLAME_FIT_CONFIG", json.dumps({"alignment_steps": 40, "shape_steps": 80}))
+    monkeypatch.delenv("FLAME_PREVIEW_DIAGNOSTIC_CAPTURE", raising=False)
+    monkeypatch.setenv("NOSE_PREVIEW_DIAGNOSTIC_ROOT", str(tmp_path / "diag_capture"))
 
     with zipfile.ZipFile(archive_path) as zf:
         files = {
@@ -374,7 +376,8 @@ def test_real_flame_preview_api_roundtrip(tmp_path, monkeypatch):
             meta_res = client.get(result["artifacts"]["metadata"]).json()
             assert meta_res["person_conditioned"] is True
             assert meta_res["shape_norm"] > 0.1
-            assert meta_res["texture"]["photo_fraction"] > 0.4
+            assert meta_res["texture"]["photo_space_masking"] is True
+            assert meta_res["texture"]["photo_fraction"] > 0.30
             assert meta_res["nose_refinement"] == "disabled_pending_reviewed_holdout_gain"
             assert meta_res["mesh_integrity"]["collapsed_faces"] == 0
             assert meta_res["mesh_integrity"]["inverted_relative_to_reference"] == 0
@@ -386,5 +389,127 @@ def test_real_flame_preview_api_roundtrip(tmp_path, monkeypatch):
             _, mesh = load_editable_glb(io.BytesIO(glb_res.content))
             assert len(mesh.vertices) == 29928 and len(mesh.faces) == 9976
         assert not list((tmp_path / "inputs").glob("*"))
+        assert not (tmp_path / "diag_capture").exists()
     finally:
         app.state.adapter.close()
+
+
+def test_diagnostic_capture_refuses_git_and_captures_when_enabled(tmp_path, monkeypatch):
+    pytest.importorskip("torch")
+    pytest.importorskip("mediapipe")
+    model_path = Path(os.getenv("FLAME_MODEL_PATH", Path.home() / "Models/FLAME2023/flame2023_Open.pkl"))
+    task_path = Path(os.getenv("FACE_LANDMARKER_PATH", "/tmp/face_landmarker.task"))
+    mapping_path = Path("/tmp/flame2023-private/nose-review/mapping.unverified.v1.json")
+    manifest_path = Path("/tmp/flame2023-private/manifest.json")
+    if not (model_path.is_file() and task_path.is_file() and mapping_path.is_file() and manifest_path.is_file()):
+        pytest.skip("private local FLAME preview assets missing")
+    manifest = json.loads(manifest_path.read_text())
+    archive_path = Path(manifest["archive_path"])
+    if not archive_path.is_file():
+        pytest.skip("London dataset archive missing")
+
+    repo_root = Path(__file__).resolve().parents[1]
+    monkeypatch.setenv("FLAME_ENABLE_LOCAL_UNVERIFIED_PREVIEW", "1")
+    monkeypatch.setenv("FLAME_MODEL_PATH", str(model_path))
+    monkeypatch.setenv("FACE_LANDMARKER_PATH", str(task_path))
+    monkeypatch.setenv("FLAME_PREVIEW_LANDMARK_MAPPING", str(mapping_path))
+    monkeypatch.setenv("FLAME_DEVICE", "cpu")
+    monkeypatch.setenv("FLAME_FIT_CONFIG", json.dumps({"alignment_steps": 20, "shape_steps": 40}))
+    monkeypatch.setenv("FLAME_PREVIEW_DIAGNOSTIC_CAPTURE", "1")
+    monkeypatch.setenv("NOSE_PREVIEW_DIAGNOSTIC_ROOT", str(repo_root / "outputs"))
+
+    rows = {
+        r["view"]: r
+        for r in manifest["files"]
+        if r["split"] == "development" and r["subject_id"] == "subject_e50f9ace999f"
+    }
+    in_dir = tmp_path / "in_photos"
+    in_dir.mkdir()
+    with zipfile.ZipFile(archive_path) as zf:
+        for role in ("front", "right_45", "left_45"):
+            (in_dir / f"{role}.jpg").write_bytes(zf.read(rows[role]["zip_member"]))
+
+    adapter = Flame2023LocalPreviewAdapter(allow_unverified=True)
+    try:
+        with pytest.raises(ValueError, match="outside Git"):
+            adapter.reconstruct_subject(
+                str(in_dir / "front.jpg"),
+                str(in_dir / "right_45.jpg"),
+                str(in_dir / "left_45.jpg"),
+                output_dir=tmp_path / "out_git_err",
+            )
+        diag_root = tmp_path / "diag_capture"
+        monkeypatch.setenv("NOSE_PREVIEW_DIAGNOSTIC_ROOT", str(diag_root))
+        out_dir = tmp_path / "out_ok"
+        adapter.reconstruct_subject(
+            str(in_dir / "front.jpg"),
+            str(in_dir / "right_45.jpg"),
+            str(in_dir / "left_45.jpg"),
+            output_dir=out_dir,
+        )
+        captured = diag_root / out_dir.name
+        assert (captured / "input_front.jpg").is_file()
+        assert (captured / "detected_observations.json").is_file()
+        assert (captured / "fitted_parameters.npz").is_file()
+        assert (captured / "reconstruction_metadata.json").is_file()
+        assert (captured / "flame_experimental_UNVERIFIED.glb").is_file()
+    finally:
+        adapter.close()
+
+
+def test_preview_mapping_resolution_and_landmark_weights(tmp_path, monkeypatch):
+    import torch
+
+    from ai.flame2023.preview_adapter import (
+        apply_preview_landmark_weights,
+        preview_fit_config,
+        resolve_preview_mapping_path,
+    )
+
+    explicit = tmp_path / "explicit.json"
+    env_p = tmp_path / "env.json"
+    monkeypatch.setenv("FLAME_PREVIEW_LANDMARK_MAPPING", str(env_p))
+    assert resolve_preview_mapping_path(explicit) == explicit
+    assert resolve_preview_mapping_path(None) == env_p
+    monkeypatch.delenv("FLAME_PREVIEW_LANDMARK_MAPPING", raising=False)
+    monkeypatch.delenv("FLAME_FIT_CONFIG", raising=False)
+    cfg = preview_fit_config()
+    assert cfg.shape_prior == pytest.approx(3e-4)
+    assert cfg.expression_prior == pytest.approx(3e-3)
+    vis = torch.ones((2, 4), dtype=torch.float32)
+    weighted = apply_preview_landmark_weights(vis, ["nasion", "gonion_left", "jaw_mid_right", "chin"])
+    np.testing.assert_allclose(weighted.numpy(), [[1.0, 0.4, 0.4, 1.0], [1.0, 0.4, 0.4, 1.0]])
+
+
+def test_estimate_preview_visibility_retains_profile_nasal_ridge_and_hides_far_side():
+    pytest.importorskip("torch")
+    from ai.flame2023.asset_loader import load_asset
+    from ai.flame2023.cameras import yaw_matrix
+    from ai.flame2023.landmarks import SurfaceLandmarks
+    from ai.flame2023.model import FlameModel
+    from ai.flame2023.preview_adapter import estimate_preview_visibility
+
+    model_path = Path(os.getenv("FLAME_MODEL_PATH", Path.home() / "Models/FLAME2023/flame2023_Open.pkl"))
+    dense_path = Path("/tmp/flame2023-private/nose-review/mapping.preview_dense.unverified.v1.json")
+    if not (model_path.is_file() and dense_path.is_file()):
+        pytest.skip("private dense FLAME preview assets missing")
+    arrays, meta = load_asset(model_path)
+    doc = json.loads(dense_path.read_text())
+    mapping = SurfaceLandmarks(doc, arrays["f"], meta["weights_sha256"], allow_unverified=True)
+    assert mapping.experimental_unverified is True
+    assert doc.get("production_allowed") is False
+    model = FlameModel(
+        arrays, identity_components=meta["identity_components"], basis_layout_source=meta["basis_layout_source"]
+    )
+    R = yaw_matrix(-65.5).numpy()
+    vr = arrays["v_template"] @ R.T
+    xy = np.column_stack([(vr[:, 0] + 0.12) / 0.24, (-vr[:, 1] + 0.14) / 0.28])
+    det_xy = np.zeros((478, 2), dtype=float)
+    for row in doc["points"]:
+        det_xy[row["detector_index"]] = xy[row["vertex_index"]]
+    vis = estimate_preview_visibility(model, mapping, det_xy, -65.5)
+    by_name = dict(zip(mapping.names, vis))
+    for nose_mid in ("nasion", "nose_rhinion", "nose_dorsum_lower", "nose_supratip", "pronasale", "subnasale"):
+        assert by_name[nose_mid] == 1.0
+    for far_side in ("eye_outer_right", "alare_right", "gonion_right", "zygoma_right"):
+        assert by_name[far_side] == 0.0
